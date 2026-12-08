@@ -1,0 +1,18 @@
+# Configure any OpenAI-compatible or Anthropic Messages models here.
+# API keys are read from the environment variable named in `api_key_env`.
+models:
+  - id: small-fast
+    api: openai # openai | anthropic
+    base_url: https://api.openai.com/v1
+    api_key_env: SMALL_FAST_KEY
+    model: gpt-4o-mini
+    price_per_million_tokens: {input: 0.15, output: 0.60}
+    limits: {requests_per_minute: 60, tokens_per_minute: 100000}
+
+  - id: reasoner
+    api: anthropic # openai | anthropic
+    base_url: https://api.anthropic.com/v1
+    api_key_env: REASONER_KEY
+    model: claude-sonnet-4-5
+    price_per_million_tokens: {input: 3.00, output: 15.00}
+    limits: {requests_per_minute: 30, tokens_per_minute: 80000}
