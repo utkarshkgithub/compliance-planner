@@ -37,7 +37,11 @@ class Manifest:
         return file in self.docs
 
     def in_force(self, file: str) -> bool:
-        return self.docs[file].status == "in_force"
+        """Not superseded: may be retrieved and cited (an 'uncertain' document included)."""
+        return self.docs[file].status in {"in_force", "uncertain"}
+
+    def uncertain(self, file: str) -> bool:
+        return self.docs[file].status == "uncertain"
 
     def annotation(self, file: str) -> str:
         """One-line precedence note shown to the model next to each retrieved chunk."""
@@ -47,6 +51,11 @@ class Manifest:
             parts.append(f"amended by {a.by} ({a.scope}); the amending document prevails on conflict")
         if d.subordinate_to:
             parts.append(f"lower authority than {', '.join(d.subordinate_to)}")
+        if d.status == "uncertain":
+            parts.append(
+                "STATUS UNCERTAIN: never prevails over an in-force circular or regulation; if a point "
+                "rests on this document alone, say so in the answer"
+            )
         if d.note:
             parts.append(d.note)
         return "; ".join(parts)
@@ -58,7 +67,7 @@ def load_manifest(path: str | pathlib.Path) -> Manifest:
     docs: dict[str, DocInfo] = {}
     for e in raw["documents"]:
         status = e.get("status", "in_force")
-        if status not in {"in_force", "superseded"}:
+        if status not in {"in_force", "uncertain", "superseded"}:
             raise ValueError(f"{e['file']}: unknown status {status!r}")
         docs[e["file"]] = DocInfo(
             file=e["file"],

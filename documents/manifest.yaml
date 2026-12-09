@@ -168,4 +168,7 @@ documents:
     ref: SEBI Master Circular for Stock Brokers, Chapter 2 (June 2026)
     date: 2026-06-01
     title: Master circular for stock brokers - Chapter 2 Trading software and technology (incl. 2FA)
-    status: in_force
+    # Tracked-changes copy (struck-out and inserted text mixed; struck text is removed at ingestion)
+    # with no issue number or effective date: its status cannot be confirmed from the file itself.
+    status: uncertain
+    note: Tracked-changes copy of a master circular chapter (issue status not stated in the document).

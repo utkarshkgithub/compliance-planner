@@ -38,3 +38,10 @@ def test_unknown_reference_is_rejected(tmp_path) -> None:
     )
     with pytest.raises(ValueError, match="missing.pdf"):
         load_manifest(bad)
+
+
+def test_tracked_changes_document_is_citable_but_flagged_uncertain(manifest) -> None:
+    doc = "16_SEBI_2026-06_Trading-Software-and-2FA.pdf"
+    assert manifest.in_force(doc) and manifest.uncertain(doc)
+    assert "STATUS UNCERTAIN" in manifest.annotation(doc)
+    assert not manifest.uncertain("11_NSE_2026-04-30_Trading-Software-Circular.pdf")
