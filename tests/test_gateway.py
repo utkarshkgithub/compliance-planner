@@ -1,0 +1,165 @@
+"""Gateway behaviour with fake providers: retries, fallback, budgets, rate limits, concurrency."""
+
+import asyncio
+
+import pytest
+
+from compliance_planner.llm import LLMProviderError, LLMRateLimited, LLMRequestError, LLMResponse, LLMTimeout, ModelConfig
+from compliance_planner.llm.budget import BudgetExceeded, CostMeter, RequestBudget
+from compliance_planner.llm.gateway import Gateway, NoModelAvailable, RetryPolicy
+from compliance_planner.llm.rate_limiter import SlidingWindowLimiter
+
+
+def _cfg(mid: str, price: float = 1.0, rpm: int = 1000, tpm: int = 10_000_000, key_env: str = "") -> ModelConfig:
+    return ModelConfig(mid, "openai", "http://x/v1", key_env, mid, price, price, rpm, tpm)
+
+
+class FakeClient:
+    """Scripted provider: per model a list of outcomes ("ok" or an exception instance)."""
+
+    def __init__(self, script: dict[str, list]) -> None:
+        self.script = {k: list(v) for k, v in script.items()}
+        self.calls: list[str] = []
+        self.template_tokens = 8
+
+    async def complete(self, cfg, system, user, max_tokens=2048):
+        self.calls.append(cfg.id)
+        outcome = self.script[cfg.id].pop(0) if self.script[cfg.id] else "ok"
+        await asyncio.sleep(0)
+        if outcome != "ok":
+            raise outcome
+        n_in = (len(system) + len(user)) // 4 + self.template_tokens
+        return LLMResponse("{}", n_in, 50, cfg.id, cfg.cost_usd(n_in, 50), 1)
+
+
+async def _no_sleep(_s: float) -> None:
+    return None
+
+
+def _gw(models, chain, script, meter=None, retries=2):
+    client = FakeClient(script)
+    gw = Gateway({m.id: m for m in models}, {"plan": chain}, client, meter, RetryPolicy(max_retries=retries), sleep=_no_sleep, jitter=lambda: 0.0)
+    return gw, client
+
+
+def _run(gw, budget=None):
+    return asyncio.run(gw.complete("plan", "sys", "user", 100, budget or RequestBudget(cap_usd=1.0)))
+
+
+def test_transient_failures_are_retried_on_the_same_model() -> None:
+    gw, client = _gw([_cfg("a")], ["a"], {"a": [LLMProviderError("500"), LLMTimeout("t"), "ok"]})
+    assert _run(gw).model_id == "a"
+    assert client.calls == ["a", "a", "a"]
+
+
+def test_falls_back_when_a_model_keeps_failing() -> None:
+    gw, client = _gw([_cfg("a"), _cfg("b")], ["a", "b"], {"a": [LLMProviderError("down")] * 3, "b": ["ok"]})
+    budget = RequestBudget(cap_usd=1.0)
+    assert _run(gw, budget).model_id == "b"
+    assert client.calls == ["a", "a", "a", "b"]
+    assert budget.calls == [("plan", "b")]
+
+
+def test_request_rejection_is_not_retried_but_falls_back() -> None:
+    gw, client = _gw([_cfg("a"), _cfg("b")], ["a", "b"], {"a": [LLMRequestError("400")], "b": ["ok"]})
+    assert _run(gw).model_id == "b"
+    assert client.calls == ["a", "b"]
+
+
+def test_all_models_failing_raises_the_last_typed_error() -> None:
+    gw, _ = _gw([_cfg("a"), _cfg("b")], ["a", "b"], {"a": [LLMTimeout("t")] * 3, "b": [LLMTimeout("t")] * 3})
+    with pytest.raises(LLMTimeout):
+        _run(gw)
+
+
+def test_retry_after_is_respected() -> None:
+    delays: list[float] = []
+
+    async def record(s: float) -> None:
+        delays.append(s)
+
+    client = FakeClient({"a": [LLMRateLimited("429", retry_after=7.0), "ok"]})
+    gw = Gateway({"a": _cfg("a")}, {"plan": ["a"]}, client, policy=RetryPolicy(max_retries=2), sleep=record, jitter=lambda: 0.0)
+    _run(gw)
+    assert delays == [7.0]
+
+
+def test_models_without_their_api_key_are_skipped(monkeypatch) -> None:
+    monkeypatch.delenv("MISSING_KEY", raising=False)
+    gw, client = _gw([_cfg("a", key_env="MISSING_KEY"), _cfg("b")], ["a", "b"], {"b": ["ok"]})
+    assert _run(gw).model_id == "b" and client.calls == ["b"]
+    gw2, _ = _gw([_cfg("a", key_env="MISSING_KEY")], ["a"], {})
+    with pytest.raises(NoModelAvailable, match="MISSING_KEY"):
+        _run(gw2)
+
+
+def test_budget_is_checked_before_the_call_and_never_retried() -> None:
+    gw, client = _gw([_cfg("a", price=1000.0)], ["a"], {"a": ["ok"]})
+    with pytest.raises(BudgetExceeded, match="request cap"):
+        _run(gw, RequestBudget(cap_usd=0.01))
+    assert client.calls == []  # refused before spending anything
+
+
+def test_parallel_load_never_overspends_and_totals_are_exact() -> None:
+    meter = CostMeter(total_budget_usd=3.0)
+    gw, client = _gw([_cfg("a", price=1000.0)], ["a"], {"a": []}, meter=meter)
+    prompt = "x" * 400  # ~100 tokens real, reserved as ~150 + 100 output
+
+    async def go():
+        budgets = [RequestBudget(cap_usd=10.0) for _ in range(50)]
+        results = await asyncio.gather(*(gw.complete("plan", "s", prompt, 100, b) for b in budgets), return_exceptions=True)
+        return budgets, results
+
+    budgets, results = asyncio.run(go())
+    ok = [r for r in results if not isinstance(r, Exception)]
+    refused = [r for r in results if isinstance(r, BudgetExceeded)]
+    assert len(ok) + len(refused) == 50 and ok and refused  # the budget really was the constraint
+    assert meter.spent_usd <= meter.total_budget_usd
+    assert gw.overruns == 0
+    assert meter.reserved_usd == pytest.approx(0.0)
+    assert meter.spent_usd == pytest.approx(sum(b.spent_usd for b in budgets))
+    assert meter.spent_usd == pytest.approx(sum(r.cost_usd for r in ok))
+    assert meter.input_tokens == sum(r.input_tokens for r in ok) and len(client.calls) == len(ok)
+
+
+def test_hidden_template_tokens_are_learned_so_later_calls_reserve_enough() -> None:
+    gw, client = _gw([_cfg("a", price=1000.0)], ["a"], {"a": []})
+    client.template_tokens = 400  # provider adds far more tokens than the prompt text suggests
+    budget = RequestBudget(cap_usd=100.0)
+    asyncio.run(gw.complete("plan", "s", "u", 100, budget))
+    assert gw.overruns == 1  # first call: estimate could not know
+    for _ in range(3):
+        asyncio.run(gw.complete("plan", "s", "u", 100, budget))
+    assert gw.overruns == 1  # corrected from then on
+
+
+def test_request_limit_holds_in_every_60_second_window() -> None:
+    now = [0.0]
+
+    async def fake_sleep(s: float) -> None:
+        now[0] += s
+
+    limiter = SlidingWindowLimiter(60, clock=lambda: now[0], sleep=fake_sleep)
+    stamps: list[float] = []
+
+    async def go():
+        for _ in range(100):
+            await limiter.take(1)
+            stamps.append(now[0])
+
+    asyncio.run(go())
+    for t in stamps:
+        assert len([s for s in stamps if t - 60 < s <= t]) <= 60
+    assert stamps[-1] >= 60.0  # the 61st request had to wait for the first to leave the window
+
+
+def test_token_estimate_is_replaced_by_actual_use() -> None:
+    limiter = SlidingWindowLimiter(1000, clock=lambda: 0.0)
+
+    async def go():
+        entry = await limiter.take(900)
+        limiter.adjust(entry, 100)
+        await limiter.take(800)  # fits only because the 900 estimate was corrected to 100
+
+    asyncio.run(go())
+    assert limiter.used() == 900

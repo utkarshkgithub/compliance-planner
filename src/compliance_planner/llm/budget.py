@@ -1,0 +1,78 @@
+"""Cost meter: reserve the worst case before a call, settle with the real cost after it.
+
+Two caps apply to every call: the request's own cap and the process-wide total budget. Both are
+checked under one lock at reservation time, so parallel requests cannot all see "enough left" at
+once, and a call that could cross either cap is refused before any money is spent. Settling
+releases the unused part of the reservation and records what was actually spent, so totals stay
+exact under concurrency.
+"""
+
+import asyncio
+from dataclasses import dataclass, field
+
+
+class BudgetExceeded(Exception):
+    pass
+
+
+@dataclass
+class RequestBudget:
+    cap_usd: float
+    spent_usd: float = 0.0
+    reserved_usd: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    calls: list[tuple[str, str]] = field(default_factory=list)  # (step, model id) per successful call
+
+
+@dataclass
+class Reservation:
+    amount_usd: float
+    settled: bool = False
+
+
+class CostMeter:
+    def __init__(self, total_budget_usd: float = float("inf")) -> None:
+        self.total_budget_usd = total_budget_usd
+        self.spent_usd = 0.0
+        self.reserved_usd = 0.0
+        self.input_tokens = 0
+        self.output_tokens = 0
+        self._lock = asyncio.Lock()
+
+    @property
+    def remaining_usd(self) -> float:
+        return self.total_budget_usd - self.spent_usd - self.reserved_usd
+
+    async def reserve(self, req: RequestBudget, max_cost_usd: float) -> Reservation:
+        async with self._lock:
+            if self.spent_usd + self.reserved_usd + max_cost_usd > self.total_budget_usd:
+                raise BudgetExceeded(
+                    f"total budget ${self.total_budget_usd:.4f} would be exceeded "
+                    f"(spent ${self.spent_usd:.4f}, reserved ${self.reserved_usd:.4f}, this call up to ${max_cost_usd:.4f})"
+                )
+            if req.spent_usd + req.reserved_usd + max_cost_usd > req.cap_usd:
+                raise BudgetExceeded(
+                    f"request cap ${req.cap_usd:.4f} would be exceeded "
+                    f"(spent ${req.spent_usd:.4f}, this call up to ${max_cost_usd:.4f})"
+                )
+            self.reserved_usd += max_cost_usd
+            req.reserved_usd += max_cost_usd
+            return Reservation(max_cost_usd)
+
+    async def settle(
+        self, req: RequestBudget, res: Reservation, cost_usd: float, input_tokens: int = 0, output_tokens: int = 0
+    ) -> None:
+        """Replace a reservation with the real cost (0 for a call that failed before billing)."""
+        async with self._lock:
+            if res.settled:
+                return
+            res.settled = True
+            self.reserved_usd -= res.amount_usd
+            req.reserved_usd -= res.amount_usd
+            self.spent_usd += cost_usd
+            req.spent_usd += cost_usd
+            self.input_tokens += input_tokens
+            self.output_tokens += output_tokens
+            req.input_tokens += input_tokens
+            req.output_tokens += output_tokens
