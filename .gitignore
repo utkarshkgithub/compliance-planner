@@ -10,3 +10,4 @@ dist/
 .mypy_cache/
 reports/
 data/
+config/*.local.yaml

@@ -1,12 +1,11 @@
-from fastembed import TextEmbedding
-
-
 class ClauseEmbedder:
     def __init__(
         self,
         model_name: str = "BAAI/bge-base-en-v1.5",
         cache_dir: str | None = None,
     ) -> None:
+        from fastembed import TextEmbedding  # lazy: only needed when embedding
+
         self.model_name = model_name
         kwargs: dict[str, object] = {"model_name": model_name}
         if cache_dir:

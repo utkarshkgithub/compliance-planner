@@ -50,7 +50,7 @@ def test_openai_adapter_sends_auth_and_extra_headers(monkeypatch) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert str(request.url) == "https://example.test/v1/chat/completions"
         assert request.headers["Authorization"] == "Bearer secret"
-        assert request.headers["Modal-Key"] == "pk"
+        assert request.headers["X-Gateway-Key"] == "pk"
         return httpx.Response(
             200,
             json={
@@ -59,7 +59,7 @@ def test_openai_adapter_sends_auth_and_extra_headers(monkeypatch) -> None:
             },
         )
 
-    r = _run(handler, _cfg("openai", headers_env={"Modal-Key": "PROXY_KEY"}))
+    r = _run(handler, _cfg("openai", headers_env={"X-Gateway-Key": "PROXY_KEY"}))
     assert (r.text, r.input_tokens, r.output_tokens) == ("hi", 1000, 500)
     assert r.cost_usd == pytest.approx((1000 * 1.0 + 500 * 2.0) / 1e6)
 
@@ -111,9 +111,9 @@ models:
     model: m
     price_per_million_tokens: {input: 0.1, output: 0.2}
     limits: {requests_per_minute: 5, tokens_per_minute: 50}
-    headers_env: {Modal-Key: MODAL_KEY}
+    headers_env: {X-Gateway-Key: GATEWAY_KEY}
 """
     )
     [m] = load_models_config(path)
     assert m.base_url == "https://h/v1"
-    assert m.headers_env == {"Modal-Key": "MODAL_KEY"}
+    assert m.headers_env == {"X-Gateway-Key": "GATEWAY_KEY"}

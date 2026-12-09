@@ -33,16 +33,13 @@ def _tokenize(text: str) -> list[str]:
     return _TOKEN_RE.findall(text.lower())
 
 
-def _passage(chunk: Chunk, manifest: Manifest) -> str:
+def passage_text(chunk: Chunk, manifest: Manifest) -> str:
+    """Text that gets embedded/BM25-indexed for a chunk: document title + section + body."""
     return f"{manifest.docs[chunk.doc].title} | {chunk.section}\n{chunk.text}"
 
 
-def build_index(
-    docs_dir: pathlib.Path,
-    out_dir: pathlib.Path,
-    manifest: Manifest,
-    embedder: ClauseEmbedder,
-) -> list[Chunk]:
+def extract_chunks(docs_dir: pathlib.Path, manifest: Manifest) -> list[Chunk]:
+    """Extract and segment every document in the manifest (CPU heavy: PDF parsing + OCR)."""
     chunks: list[Chunk] = []
     for file in sorted(manifest.docs):
         path = docs_dir / file
@@ -52,16 +49,32 @@ def build_index(
                 if c.is_deleted or c.is_toc or not c.text.strip():
                     continue
                 chunks.append(Chunk(id=c.clause_id, doc=file, page=c.page, section=c.section_ref, text=c.text))
+    return chunks
 
-    vectors = np.asarray(embedder.embed_passages([_passage(c, manifest) for c in chunks]), dtype=np.float32)
+
+def write_index(out_dir: pathlib.Path, chunks: list[Chunk], vectors: np.ndarray, embedding_model: str) -> None:
+    vectors = np.asarray(vectors, dtype=np.float32)
+    if vectors.shape[0] != len(chunks):
+        raise ValueError(f"{len(chunks)} chunks but {vectors.shape[0]} vectors")
     vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
-
     out_dir.mkdir(parents=True, exist_ok=True)
     with (out_dir / "chunks.jsonl").open("w", encoding="utf-8") as f:
         for c in chunks:
             f.write(json.dumps(asdict(c), ensure_ascii=False) + "\n")
     np.save(out_dir / "embeddings.npy", vectors)
-    (out_dir / "meta.json").write_text(json.dumps({"embedding_model": embedder.model_name, "chunks": len(chunks)}))
+    (out_dir / "meta.json").write_text(json.dumps({"embedding_model": embedding_model, "chunks": len(chunks)}))
+
+
+def build_index(
+    docs_dir: pathlib.Path,
+    out_dir: pathlib.Path,
+    manifest: Manifest,
+    embedder: ClauseEmbedder,
+) -> list[Chunk]:
+    """Extract, embed and write the index in one go."""
+    chunks = extract_chunks(docs_dir, manifest)
+    vectors = embedder.embed_passages([passage_text(c, manifest) for c in chunks])
+    write_index(out_dir, chunks, np.asarray(vectors), embedder.model_name)
     return chunks
 
 
@@ -71,7 +84,7 @@ class Index:
         self.by_id = {c.id: c for c in chunks}
         self._vectors = vectors
         self._embedder = embedder
-        self._bm25 = BM25Okapi([_tokenize(_passage(c, manifest)) for c in chunks])
+        self._bm25 = BM25Okapi([_tokenize(passage_text(c, manifest)) for c in chunks])
         doc_rows: dict[str, list[int]] = {}
         for i, c in enumerate(chunks):
             doc_rows.setdefault(c.doc, []).append(i)

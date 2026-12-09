@@ -23,7 +23,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "modal>=1.7.0",
     "pytest>=8.0",
 ]
 

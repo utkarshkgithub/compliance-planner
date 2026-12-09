@@ -62,7 +62,8 @@ class LLMClient:
     """One shared async HTTP client for both OpenAI-compatible and Anthropic Messages APIs."""
 
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
-        self._http = httpx.AsyncClient(transport=transport)
+        # follow_redirects: some gateways answer long-running requests with a 303 to a result URL
+        self._http = httpx.AsyncClient(transport=transport, follow_redirects=True)
 
     async def aclose(self) -> None:
         await self._http.aclose()

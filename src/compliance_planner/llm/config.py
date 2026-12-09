@@ -17,14 +17,14 @@ class ModelConfig:
     requests_per_minute: int
     tokens_per_minute: int
     timeout_s: float = 120.0
-    # Optional extra headers whose values come from env vars, e.g. {"Modal-Key": "MODAL_KEY"}.
+    # Optional extra headers whose values come from env vars, e.g. {"X-Gateway-Key": "GATEWAY_KEY"}.
     headers_env: dict[str, str] = field(default_factory=dict)
 
     def api_key(self) -> str:
         return os.getenv(self.api_key_env, "") if self.api_key_env else ""
 
     def extra_headers(self) -> dict[str, str]:
-        return {name: os.getenv(env, "") for name, env in self.headers_env.items()}
+        return {name: os.environ[env] for name, env in self.headers_env.items() if os.getenv(env)}
 
     def cost_usd(self, input_tokens: int, output_tokens: int) -> float:
         return (input_tokens * self.price_input_per_m + output_tokens * self.price_output_per_m) / 1_000_000
