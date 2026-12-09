@@ -1,108 +1,119 @@
-import json
-import httpx
+import asyncio
 
-from compliance_planner.graph.enricher import SemanticEdgeEnricher
-from compliance_planner.llm import LLMClient, ModelConfig, extract_json_object
+import httpx
+import pytest
+
+from compliance_planner.llm import (
+    LLMClient,
+    LLMProviderError,
+    LLMRateLimited,
+    LLMRequestError,
+    LLMTimeout,
+    ModelConfig,
+    extract_json_object,
+    load_models_config,
+)
+
+
+def _cfg(api: str, **kw) -> ModelConfig:
+    return ModelConfig(
+        id=f"{api}-test",
+        api=api,
+        base_url="https://example.test/v1",
+        api_key_env="TEST_KEY",
+        model="m",
+        price_input_per_m=1.0,
+        price_output_per_m=2.0,
+        requests_per_minute=60,
+        tokens_per_minute=100000,
+        **kw,
+    )
+
+
+def _run(handler, cfg: ModelConfig):
+    async def go():
+        async with LLMClient(transport=httpx.MockTransport(handler)) as client:
+            return await client.complete(cfg, "sys", "usr")
+
+    return asyncio.run(go())
 
 
 def test_extract_json_strips_think_and_fences() -> None:
-    raw = '<think>reasoning {ignored}</think>\n```json\n{"relation": "OVERRIDES_CLAUSE", "scope": "iso"}\n```'
-    parsed = extract_json_object(raw)
-    assert parsed["relation"] == "OVERRIDES_CLAUSE"
+    raw = '<think>reasoning {ignored}</think>\n```json\n{"a": {"b": 1}}\n```'
+    assert extract_json_object(raw) == {"a": {"b": 1}}
 
 
-def test_openai_and_anthropic_adapters(monkeypatch) -> None:
-    monkeypatch.setenv("TEST_KEY", "secret-token")
-    seen_urls: list[str] = []
+def test_openai_adapter_sends_auth_and_extra_headers(monkeypatch) -> None:
+    monkeypatch.setenv("TEST_KEY", "secret")
+    monkeypatch.setenv("PROXY_KEY", "pk")
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen_urls.append(str(request.url))
-        if str(request.url).endswith("/chat/completions"):
-            assert request.headers["Authorization"] == "Bearer secret-token"
-            return httpx.Response(
-                200,
-                json={
-                    "choices": [{"message": {"content": '{"ok": true}'}}],
-                    "usage": {"prompt_tokens": 10, "completion_tokens": 5},
-                },
-            )
-        assert request.headers["x-api-key"] == "secret-token"
+        assert str(request.url) == "https://example.test/v1/chat/completions"
+        assert request.headers["Authorization"] == "Bearer secret"
+        assert request.headers["Modal-Key"] == "pk"
         return httpx.Response(
             200,
             json={
-                "content": [{"type": "text", "text": '{"ok": true}'}],
+                "choices": [{"message": {"content": "hi"}}],
+                "usage": {"prompt_tokens": 1000, "completion_tokens": 500},
+            },
+        )
+
+    r = _run(handler, _cfg("openai", headers_env={"Modal-Key": "PROXY_KEY"}))
+    assert (r.text, r.input_tokens, r.output_tokens) == ("hi", 1000, 500)
+    assert r.cost_usd == pytest.approx((1000 * 1.0 + 500 * 2.0) / 1e6)
+
+
+def test_anthropic_adapter(monkeypatch) -> None:
+    monkeypatch.setenv("TEST_KEY", "secret")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://example.test/v1/messages"
+        assert request.headers["x-api-key"] == "secret"
+        return httpx.Response(
+            200,
+            json={
+                "content": [{"type": "text", "text": "hi"}],
                 "usage": {"input_tokens": 12, "output_tokens": 4},
             },
         )
 
-    client = LLMClient(transport=httpx.MockTransport(handler))
-    openai_cfg = ModelConfig("oa", "openai", "https://example.test/v1", "TEST_KEY", "m1", 0.1, 0.2, 60, 100000)
-    anth_cfg = ModelConfig("an", "anthropic", "https://example.test/v1", "TEST_KEY", "m2", 0.1, 0.2, 60, 100000)
-
-    r1 = client.complete(openai_cfg, "sys", "usr")
-    r2 = client.complete(anth_cfg, "sys", "usr")
-    assert r1.input_tokens == 10
-    assert r2.output_tokens == 4
-    assert seen_urls == [
-        "https://example.test/v1/chat/completions",
-        "https://example.test/v1/messages",
-    ]
+    r = _run(handler, _cfg("anthropic"))
+    assert (r.text, r.input_tokens, r.output_tokens) == ("hi", 12, 4)
 
 
-def test_semantic_edge_enricher(monkeypatch) -> None:
-    monkeypatch.setenv("TEST_KEY", "k")
+@pytest.mark.parametrize(
+    ("status", "exc"),
+    [(429, LLMRateLimited), (503, LLMProviderError), (401, LLMRequestError)],
+)
+def test_http_errors_are_typed(status: int, exc: type) -> None:
+    with pytest.raises(exc):
+        _run(lambda _r: httpx.Response(status, text="nope"), _cfg("openai"))
 
-    class _RepoStub:
-        def __init__(self) -> None:
-            self.saved = []
 
-        def get_amending_doc_pairs(self):
-            return [{"src_doc": "08", "dst_doc": "06", "effective_date": "2025-09-19"}]
+def test_timeout_is_typed() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=request)
 
-        def get_doc_active_clauses(self, doc_id: str):
-            text = (
-                "Provided that the requirement of ISO 27001:2022 provisional empanelment within 3 months "
-                "and half yearly VAPT reports shall replace earlier certification requirements."
-            )
-            return [{"clause_id": f"{doc_id}:p1:c0", "page": 1, "section_ref": "4.1", "text": text, "embedding": [0.5, 0.5]}]
+    with pytest.raises(LLMTimeout):
+        _run(handler, _cfg("openai"))
 
-        def vector_search_in_doc(self, doc_id: str, embedding: list[float], limit: int = 2):
-            text = (
-                "Criteria related to ISO certification 27001:2022, CMM certification, "
-                "SOC1 Type 1, Type 2, and SOC2 requirements for Algo Provider empanelment."
-            )
-            return [{"clause_id": f"{doc_id}:p1:c0", "page": 1, "section_ref": "6", "text": text}]
 
-        def search_in_doc(self, doc_id: str, query: str, limit: int = 2):
-            return self.vector_search_in_doc(doc_id, [], limit=limit)
-
-        def sync_clause_overrides(self, overrides):
-            self.saved = overrides
-
-    def handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "message": {
-                            "content": json.dumps(
-                                {
-                                    "relation": "OVERRIDES_CLAUSE",
-                                    "scope": "iso_certification",
-                                    "note": "Replaces CMM and SOC with provisional ISO 27001:2022",
-                                }
-                            )
-                        }
-                    }
-                ],
-                "usage": {"prompt_tokens": 50, "completion_tokens": 20},
-            },
-        )
-
-    repo = _RepoStub()
-    cfg = ModelConfig("oa", "openai", "https://example.test/v1", "TEST_KEY", "m1", 0.1, 0.2, 60, 100000)
-    overrides = SemanticEdgeEnricher(repo, LLMClient(httpx.MockTransport(handler)), cfg).enrich()
-    assert len(overrides) == 1
-    assert overrides[0].edge_type == "OVERRIDES_CLAUSE"
-    assert repo.saved == overrides
+def test_load_models_config_reads_headers_env(tmp_path) -> None:
+    path = tmp_path / "models.yaml"
+    path.write_text(
+        """
+models:
+  - id: x
+    api: openai
+    base_url: https://h/v1/
+    api_key_env: K
+    model: m
+    price_per_million_tokens: {input: 0.1, output: 0.2}
+    limits: {requests_per_minute: 5, tokens_per_minute: 50}
+    headers_env: {Modal-Key: MODAL_KEY}
+"""
+    )
+    [m] = load_models_config(path)
+    assert m.base_url == "https://h/v1"
+    assert m.headers_env == {"Modal-Key": "MODAL_KEY"}

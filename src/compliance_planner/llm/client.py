@@ -1,12 +1,38 @@
 from dataclasses import dataclass
 import json
 import re
+import time
+
 import httpx
 
 from compliance_planner.llm.config import ModelConfig
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
-_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\}|\[.*?\])\s*```", re.DOTALL)
+_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*\}|\[.*\])\s*```", re.DOTALL)
+
+
+class LLMError(Exception):
+    """Base class for model call failures."""
+
+
+class LLMTimeout(LLMError):
+    pass
+
+
+class LLMRateLimited(LLMError):
+    pass
+
+
+class LLMProviderError(LLMError):
+    """5xx or connection failure: the provider is unhealthy."""
+
+
+class LLMRequestError(LLMError):
+    """4xx other than 429: our request or credentials are wrong."""
+
+
+class LLMResponseError(LLMError):
+    """The provider answered 200 but the body is not what we expect."""
 
 
 @dataclass(frozen=True)
@@ -15,6 +41,8 @@ class LLMResponse:
     input_tokens: int
     output_tokens: int
     model_id: str
+    cost_usd: float
+    latency_ms: int
 
 
 def extract_json_object(raw_text: str) -> dict | list:
@@ -24,45 +52,88 @@ def extract_json_object(raw_text: str) -> dict | list:
     try:
         return json.loads(candidate)
     except json.JSONDecodeError:
-        start_obj = candidate.find("{")
-        end_obj = candidate.rfind("}")
-        if start_obj != -1 and end_obj > start_obj:
-            return json.loads(candidate[start_obj : end_obj + 1])
+        start, end = candidate.find("{"), candidate.rfind("}")
+        if start != -1 and end > start:
+            return json.loads(candidate[start : end + 1])
         raise
 
 
 class LLMClient:
-    def __init__(self, transport: httpx.BaseTransport | None = None) -> None:
-        self._transport = transport
+    """One shared async HTTP client for both OpenAI-compatible and Anthropic Messages APIs."""
 
-    def complete(
-        self,
-        model_cfg: ModelConfig,
-        system_prompt: str,
-        user_prompt: str,
-        max_tokens: int = 512,
-        temperature: float = 0.0,
-    ) -> LLMResponse:
-        key = model_cfg.api_key()
-        if model_cfg.api == "openai":
-            return self._call_openai(model_cfg, key, system_prompt, user_prompt, max_tokens, temperature)
-        if model_cfg.api == "anthropic":
-            return self._call_anthropic(model_cfg, key, system_prompt, user_prompt, max_tokens, temperature)
-        raise ValueError(f"Unsupported LLM api type: {model_cfg.api}")
+    def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self._http = httpx.AsyncClient(transport=transport)
 
-    def _call_openai(
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    async def __aenter__(self) -> "LLMClient":
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.aclose()
+
+    async def complete(
         self,
         cfg: ModelConfig,
-        api_key: str,
         system_prompt: str,
         user_prompt: str,
-        max_tokens: int,
-        temperature: float,
+        max_tokens: int = 2048,
+        temperature: float = 0.0,
     ) -> LLMResponse:
-        url = f"{cfg.base_url}/chat/completions"
+        if cfg.api == "openai":
+            url, headers, payload = self._openai_request(cfg, system_prompt, user_prompt, max_tokens, temperature)
+        elif cfg.api == "anthropic":
+            url, headers, payload = self._anthropic_request(cfg, system_prompt, user_prompt, max_tokens, temperature)
+        else:
+            raise LLMRequestError(f"Unsupported api type: {cfg.api}")
+        headers.update(cfg.extra_headers())
+
+        started = time.perf_counter()
+        try:
+            resp = await self._http.post(url, headers=headers, json=payload, timeout=cfg.timeout_s)
+        except httpx.TimeoutException as exc:
+            raise LLMTimeout(f"{cfg.id}: timed out after {cfg.timeout_s}s") from exc
+        except httpx.TransportError as exc:
+            raise LLMProviderError(f"{cfg.id}: connection failed: {exc}") from exc
+        latency_ms = int((time.perf_counter() - started) * 1000)
+
+        if resp.status_code == 429:
+            raise LLMRateLimited(f"{cfg.id}: rate limited by provider")
+        if resp.status_code >= 500:
+            raise LLMProviderError(f"{cfg.id}: provider error {resp.status_code}: {resp.text[:300]}")
+        if resp.status_code >= 400:
+            raise LLMRequestError(f"{cfg.id}: request rejected {resp.status_code}: {resp.text[:300]}")
+
+        try:
+            data = resp.json()
+            if cfg.api == "openai":
+                text = data["choices"][0]["message"]["content"] or ""
+                usage = data.get("usage") or {}
+                in_tok, out_tok = int(usage.get("prompt_tokens", 0)), int(usage.get("completion_tokens", 0))
+            else:
+                text = "\n".join(b.get("text", "") for b in data["content"] if b.get("type") == "text")
+                usage = data.get("usage") or {}
+                in_tok, out_tok = int(usage.get("input_tokens", 0)), int(usage.get("output_tokens", 0))
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            raise LLMResponseError(f"{cfg.id}: unexpected response body: {resp.text[:300]}") from exc
+
+        return LLMResponse(
+            text=text,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            model_id=cfg.id,
+            cost_usd=cfg.cost_usd(in_tok, out_tok),
+            latency_ms=latency_ms,
+        )
+
+    @staticmethod
+    def _openai_request(
+        cfg: ModelConfig, system_prompt: str, user_prompt: str, max_tokens: int, temperature: float
+    ) -> tuple[str, dict[str, str], dict]:
         headers = {"Content-Type": "application/json"}
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
+        if key := cfg.api_key():
+            headers["Authorization"] = f"Bearer {key}"
         payload = {
             "model": cfg.model,
             "messages": [
@@ -72,32 +143,15 @@ class LLMClient:
             "max_tokens": max_tokens,
             "temperature": temperature,
         }
-        with httpx.Client(timeout=cfg.timeout_s, transport=self._transport) as client:
-            resp = client.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-        text = data["choices"][0]["message"]["content"]
-        usage = data.get("usage", {})
-        return LLMResponse(
-            text=text,
-            input_tokens=int(usage.get("prompt_tokens", 0)),
-            output_tokens=int(usage.get("completion_tokens", 0)),
-            model_id=cfg.id,
-        )
+        return f"{cfg.base_url}/chat/completions", headers, payload
 
-    def _call_anthropic(
-        self,
-        cfg: ModelConfig,
-        api_key: str,
-        system_prompt: str,
-        user_prompt: str,
-        max_tokens: int,
-        temperature: float,
-    ) -> LLMResponse:
-        url = f"{cfg.base_url}/messages" if cfg.base_url.endswith("/v1") else f"{cfg.base_url}/v1/messages"
+    @staticmethod
+    def _anthropic_request(
+        cfg: ModelConfig, system_prompt: str, user_prompt: str, max_tokens: int, temperature: float
+    ) -> tuple[str, dict[str, str], dict]:
         headers = {
             "Content-Type": "application/json",
-            "x-api-key": api_key,
+            "x-api-key": cfg.api_key(),
             "anthropic-version": "2023-06-01",
         }
         payload = {
@@ -107,15 +161,4 @@ class LLMClient:
             "max_tokens": max_tokens,
             "temperature": temperature,
         }
-        with httpx.Client(timeout=cfg.timeout_s, transport=self._transport) as client:
-            resp = client.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-        blocks = [b.get("text", "") for b in data.get("content", []) if b.get("type") == "text"]
-        usage = data.get("usage", {})
-        return LLMResponse(
-            text="\n".join(blocks),
-            input_tokens=int(usage.get("input_tokens", 0)),
-            output_tokens=int(usage.get("output_tokens", 0)),
-            model_id=cfg.id,
-        )
+        return f"{cfg.base_url}/messages", headers, payload
