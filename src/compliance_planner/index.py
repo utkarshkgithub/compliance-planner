@@ -1,6 +1,7 @@
 """Chunk index on local disk: chunks.jsonl + embeddings.npy, hybrid BM25 + vector search."""
 
 from dataclasses import asdict, dataclass
+import hashlib
 import json
 import pathlib
 import re
@@ -82,6 +83,11 @@ class Index:
     def __init__(self, chunks: list[Chunk], vectors: np.ndarray, embedder: ClauseEmbedder, manifest: Manifest) -> None:
         self.chunks = chunks
         self.by_id = {c.id: c for c in chunks}
+        # Identifies the index contents, so cached answers never outlive a re-ingest.
+        digest = hashlib.sha256()
+        for c in chunks:
+            digest.update(f"{c.id}\x00{c.text}\x00".encode())
+        self.fingerprint = digest.hexdigest()[:16]
         self._vectors = vectors
         self._embedder = embedder
         self._bm25 = BM25Okapi([_tokenize(passage_text(c, manifest)) for c in chunks])

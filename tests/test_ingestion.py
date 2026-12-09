@@ -39,3 +39,15 @@ def test_docx_pagination_and_segmentation() -> None:
     assert all(c.page == 1 for c in clauses)
     assert [c.clause_id for c in clauses] == [f"08_NSE_2025-09-19_Corrigendum:p1:c{i}" for i in range(len(clauses))]
 
+
+
+def test_footnote_zone_is_detected_by_layout_not_wording() -> None:
+    from compliance_planner.ingestion.pdf_extractor import footnote_start
+
+    body = 12.0
+    page = [(0.08, 12.0), (0.5, 12.0), (0.6, 10.0), (0.7, 10.0), (0.92, 11.0)]  # body, body, notes, footer
+    assert footnote_start(page, body) == 2
+    # small text high on the page (e.g. a table) is not a footnote, and body text after it ends the zone
+    assert footnote_start([(0.1, 10.0), (0.3, 12.0)], body) == 2
+    assert footnote_start([(0.5, 10.0), (0.6, 12.0), (0.7, 10.0)], body) == 2
+    assert footnote_start([(0.5, 12.0)], 0.0) == 1  # no body size known: nothing removed
