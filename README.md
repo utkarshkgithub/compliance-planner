@@ -2,24 +2,31 @@
 
 SEBI/NSE algorithmic trading compliance planner.
 
-## Quick Setup
+## Quick Setup (`uv`)
 
-1. Create and activate the virtual environment:
+1. Install dependencies (Python 3.13 managed via `uv`):
    ```bash
-   python3 -m venv --system-site-packages .venv
-   source .venv/bin/activate
-   pip install --no-build-isolation --no-deps -e .
+   uv sync
    ```
 
 2. Configure environment and models:
    ```bash
    cp .env.example .env
-   # Edit .env with your API keys and DOCUMENTS_DIR
-   # Edit config/models.yaml with your OpenAI-compatible / Anthropic endpoints
    ```
 
-3. Run the smoke test and dev server:
+3. Start Neo4j and the API with Docker Compose:
    ```bash
-   python -m pytest
-   python -m uvicorn compliance_planner.app:app --reload
+   docker compose up -d
+   ```
+   Neo4j Browser is available at `http://localhost:7474` and the API at `http://localhost:8000/health`.
+
+4. Ingest documents into Neo4j (dynamic metadata, authority graph, `BAAI/bge-base-en-v1.5` vector embeddings, and optional `--enrich` semantic clause-override extraction):
+   ```bash
+   uv run python -m compliance_planner.graph --docs ./documents
+   uv run python -m compliance_planner.graph --docs ./documents --enrich
+   ```
+
+5. Run tests:
+   ```bash
+   uv run pytest -v
    ```
