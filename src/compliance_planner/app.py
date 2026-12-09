@@ -16,7 +16,8 @@ from compliance_planner.llm import (
 )
 from compliance_planner.pipeline import BudgetExceeded, ModelOutputError
 from compliance_planner.schemas import PlanRequest, PlanResponse
-from compliance_planner.service import build_planner
+from compliance_planner.llm.gateway import NoModelAvailable
+from compliance_planner.service import build_planner, effective_cap
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +36,7 @@ app = FastAPI(title="Compliance Planner", version="0.1.0", lifespan=lifespan)
 # exception -> (HTTP status, error type)
 _ERRORS: list[tuple[type[Exception], int, str]] = [
     (BudgetExceeded, 402, "budget_exceeded"),
+    (NoModelAvailable, 503, "service_unavailable"),
     (LLMRateLimited, 429, "rate_limited"),
     (LLMTimeout, 504, "upstream_timeout"),
     (LLMProviderError, 502, "upstream_error"),
@@ -69,7 +71,7 @@ def health() -> dict[str, str]:
 
 @app.post("/v1/plan", response_model=PlanResponse)
 async def plan(req: PlanRequest, request: Request, response: Response) -> PlanResponse:
-    cap = req.max_cost_usd if req.max_cost_usd is not None else request.app.state.settings.default_max_cost_usd
+    cap = effective_cap(request.app.state.settings, req.max_cost_usd)
     result = await request.app.state.planner.run(req.scenario, cap)
     response.headers["X-Cache"] = "hit" if result.cached else "miss"
     if result.dropped:

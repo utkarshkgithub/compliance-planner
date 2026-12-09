@@ -37,6 +37,9 @@ class LLMResponseError(LLMError):
     """The provider answered 200 but the body is not what we expect."""
 
 
+_QUOTA_MARKERS = ("insufficient_quota", "spend limit", "payment method", "billing", "credits")
+
+
 @dataclass(frozen=True)
 class LLMResponse:
     text: str
@@ -109,6 +112,10 @@ class LLMClient:
         latency_ms = int((time.perf_counter() - started) * 1000)
 
         if resp.status_code == 429:
+            # Some providers also use 429 for "out of credit / spend limit reached". Waiting will not
+            # fix that, so it is a rejection (no retry; the gateway falls back to the next model).
+            if any(marker in resp.text.lower() for marker in _QUOTA_MARKERS):
+                raise LLMRequestError(f"{cfg.id}: provider refused for quota or billing: {resp.text[:300]}")
             raise LLMRateLimited(f"{cfg.id}: rate limited by provider", _retry_after(resp))
         if resp.status_code >= 500:
             raise LLMProviderError(f"{cfg.id}: provider error {resp.status_code}: {resp.text[:300]}")

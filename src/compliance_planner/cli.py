@@ -15,7 +15,7 @@ from compliance_planner.ingestion import ClauseEmbedder
 from compliance_planner.llm import LLMClient, load_models_config
 from compliance_planner.pipeline import dump_result
 from compliance_planner.precedence import load_manifest
-from compliance_planner.service import build_planner
+from compliance_planner.service import build_planner, effective_cap
 
 
 def cmd_ingest(_args: argparse.Namespace) -> None:
@@ -37,7 +37,7 @@ def cmd_ask(args: argparse.Namespace) -> None:
     async def go():
         async with LLMClient() as llm:
             planner = build_planner(s, llm)
-            return await planner.run(args.scenario, args.max_cost_usd or s.default_max_cost_usd)
+            return await planner.run(args.scenario, effective_cap(s, args.max_cost_usd))
 
     result = asyncio.run(go())
     if args.show_sources:

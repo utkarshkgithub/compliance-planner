@@ -22,9 +22,12 @@ class Settings:
     index_dir: pathlib.Path
     models_config_path: pathlib.Path
     model_id: str | None  # which configured model to use; default: first in models.yaml
+    selected_config_path: pathlib.Path  # per-step models + fallbacks written by `optimize` (optional)
     embedding_model: str
     fastembed_cache_path: str
-    default_max_cost_usd: float
+    default_max_cost_usd: float  # used when a request gives no max_cost_usd
+    per_request_cap_usd: float  # hard ceiling; a request may ask for less, never more
+    total_budget_usd: float  # process-wide spend limit across all requests
     cache_max_entries: int  # response cache size; 0 disables the cache
     cache_ttl_s: float
 
@@ -38,9 +41,12 @@ def load_settings() -> Settings:
         index_dir=pathlib.Path(os.getenv("INDEX_DIR", "data/index")),
         models_config_path=pathlib.Path(os.getenv("MODELS_CONFIG", "config/models.yaml")),
         model_id=os.getenv("MODEL_ID") or None,
+        selected_config_path=pathlib.Path(os.getenv("SELECTED_CONFIG", "config/selected.yaml")),
         embedding_model=os.getenv("EMBEDDING_MODEL", "BAAI/bge-base-en-v1.5"),
         fastembed_cache_path=os.getenv("FASTEMBED_CACHE_PATH", "data/fastembed"),
         default_max_cost_usd=float(os.getenv("DEFAULT_MAX_COST_USD", "0.05")),
+        per_request_cap_usd=float(os.getenv("PER_REQUEST_CAP_USD", "0.10")),
+        total_budget_usd=float(os.getenv("TOTAL_BUDGET_USD", "inf")),
         cache_max_entries=int(os.getenv("CACHE_MAX_ENTRIES", "512")),
         cache_ttl_s=float(os.getenv("CACHE_TTL_S", "86400")),
     )

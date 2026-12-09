@@ -91,6 +91,13 @@ def test_http_errors_are_typed(status: int, exc: type) -> None:
         _run(lambda _r: httpx.Response(status, text="nope"), _cfg("openai"))
 
 
+def test_billing_429_is_a_rejection_not_a_rate_limit() -> None:
+    body = '{"error":"Plan credits cannot be applied to shared endpoint usage. Add a payment method or increase your spend limit"}'
+    with pytest.raises(LLMRequestError) as info:
+        _run(lambda _r: httpx.Response(429, text=body), _cfg("openai"))
+    assert not isinstance(info.value, LLMRateLimited)
+
+
 def test_timeout_is_typed() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("slow", request=request)

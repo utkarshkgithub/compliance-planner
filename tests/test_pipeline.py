@@ -6,7 +6,8 @@ import numpy as np
 
 from compliance_planner.index import Chunk
 from compliance_planner.llm import LLMResponse, ModelConfig
-from compliance_planner.pipeline import Planner
+from compliance_planner.llm.gateway import Gateway
+from compliance_planner.pipeline import STEPS, Planner, chains_for_steps
 from compliance_planner.precedence import load_manifest
 
 MANIFEST = load_manifest(pathlib.Path(__file__).resolve().parents[1] / "documents" / "manifest.yaml")
@@ -44,13 +45,17 @@ class FakeLLM:
         return LLMResponse(self.replies.pop(0), 100, 50, cfg.id, cfg.cost_usd(100, 50), 5)
 
 
-CFG = ModelConfig("fake", "openai", "http://x/v1", "", "m", 1.0, 2.0, 60, 1000)
+CFG = ModelConfig("fake", "openai", "http://x/v1", "", "m", 1.0, 2.0, 60, 100_000)
+
+
+def _gateway(llm) -> Gateway:
+    return Gateway({CFG.id: CFG}, {s: [CFG.id] for s in STEPS}, llm)
 
 
 def _plan(replies: list[str]):
     llm = FakeLLM(replies)
     index = FakeIndex()
-    planner = Planner(index, MANIFEST, llm, {"decompose": CFG, "plan": CFG, "verify": CFG})  # type: ignore[arg-type]
+    planner = Planner(index, MANIFEST, _gateway(llm))  # type: ignore[arg-type]
     return asyncio.run(planner.run("An algo provider wants to get empanelled with NSE.", 1.0)), llm, index
 
 
@@ -127,7 +132,7 @@ def test_repeated_scenario_is_served_from_cache_at_zero_cost() -> None:
 
     draft = _draft("Get ISO 27001 within 3 months", "S2", "provisional empanelment subject to completion of the ISO certification")
     llm = FakeLLM(['{"queries": ["q"]}', draft, '{"results": [{"id": 1, "supported": true}]}'])
-    planner = Planner(FakeIndex(), MANIFEST, llm, {"decompose": CFG, "plan": CFG, "verify": CFG}, cache=ResponseCache())  # type: ignore[arg-type]
+    planner = Planner(FakeIndex(), MANIFEST, _gateway(llm), cache=ResponseCache())  # type: ignore[arg-type]
 
     async def go():
         first = await planner.run("An algo provider wants to get empanelled with NSE.", 1.0)
@@ -140,3 +145,19 @@ def test_repeated_scenario_is_served_from_cache_at_zero_cost() -> None:
     assert second.response.plan == first.response.plan
     assert second.response.usage.cost_usd == 0 and second.response.usage.models == []
     assert first.response.usage.cost_usd > 0  # the cached copy did not alter the original
+
+
+def test_default_chains_use_primary_then_the_other_models_as_fallbacks() -> None:
+    a, b, c = (ModelConfig(i, "openai", "http://x/v1", "", "m", 0, 0, 60, 1000) for i in "abc")
+    assert chains_for_steps([a, b, c]) == {s: ["a", "b", "c"] for s in STEPS}
+    assert chains_for_steps([a, b, c], "b")["plan"] == ["b", "a", "c"]
+
+
+def test_selected_config_sets_model_and_fallbacks_per_step_and_accepts_guide_step_names() -> None:
+    a, b = (ModelConfig(i, "openai", "http://x/v1", "", "m", 0, 0, 60, 1000) for i in "ab")
+    selected = {"steps": {"understand": "a", "draft": "b", "verify": "a"}, "fallbacks": {"draft": ["a"]}}
+    assert chains_for_steps([a, b], selected=selected) == {"decompose": ["a"], "plan": ["b", "a"], "verify": ["a"]}
+    import pytest
+
+    with pytest.raises(ValueError, match="not in models.yaml"):
+        chains_for_steps([a, b], selected={"steps": {"decompose": "a", "plan": "zzz", "verify": "a"}})

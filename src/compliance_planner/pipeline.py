@@ -1,7 +1,8 @@
 """decompose (LLM) -> retrieve (local) -> plan (LLM) -> verify (code quote check + LLM support check)."""
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+import pathlib
 import hashlib
 import json
 import logging
@@ -11,7 +12,9 @@ from pydantic import BaseModel, ValidationError
 
 from compliance_planner.cache import ResponseCache, fingerprint
 from compliance_planner.index import Chunk, Index
-from compliance_planner.llm import LLMClient, ModelConfig, extract_json_object
+from compliance_planner.llm import ModelConfig, extract_json_object
+from compliance_planner.llm.budget import BudgetExceeded, RequestBudget
+from compliance_planner.llm.gateway import Gateway
 from compliance_planner.precedence import Manifest
 from compliance_planner.schemas import (
     Citation,
@@ -36,8 +39,7 @@ MAX_SOURCES = 18
 CONTEXT_CHAR_BUDGET = 30_000  # ~8k tokens; leaves room for output in a 16k window
 
 
-class BudgetExceeded(Exception):
-    pass
+__all__ = ["BudgetExceeded", "Gateway", "ModelOutputError", "Planner", "PlanResult", "chains_for_steps"]
 
 
 class ModelOutputError(Exception):
@@ -103,21 +105,6 @@ class _Verdicts(BaseModel):
 
 
 @dataclass
-class _Ledger:
-    cap_usd: float
-    cost_usd: float = 0.0
-    input_tokens: int = 0
-    output_tokens: int = 0
-    models: list[ModelUse] = field(default_factory=list)
-
-    def check(self) -> None:
-        # Checked before each call, so one call can overshoot the cap. Pre-call cost
-        # estimation (never overspend) comes with the optimisation phase.
-        if self.cost_usd > 0 and self.cost_usd >= self.cap_usd:
-            raise BudgetExceeded(f"request cost ${self.cost_usd:.4f} reached the cap ${self.cap_usd:.4f}")
-
-
-@dataclass
 class PlanResult:
     response: PlanResponse
     sources: list[Chunk]
@@ -130,23 +117,23 @@ class Planner:
         self,
         index: Index,
         manifest: Manifest,
-        llm: LLMClient,
-        models_by_step: dict[str, ModelConfig],
+        gateway: Gateway,
         cache: "ResponseCache[PlanResult] | None" = None,
     ) -> None:
-        missing = set(STEPS) - set(models_by_step)
+        missing = set(STEPS) - set(gateway.chains)
         if missing:
             raise ValueError(f"no model configured for steps: {sorted(missing)}")
         self._index = index
         self._manifest = manifest
-        self._llm = llm
-        self._models = models_by_step
+        self._gateway = gateway
         self._allowed_docs = {d for d in manifest.docs if manifest.in_force(d)}
         self._cache = cache
         self.config_fingerprint = fingerprint(
             {
                 "prompts": [DECOMPOSE_SYSTEM, PLAN_SYSTEM, SUPPORT_SYSTEM],
-                "models": {s: [m.id, m.api, m.base_url, m.model, m.sampling()] for s, m in models_by_step.items()},
+                "models": {
+                    s: [[m.id, m.api, m.base_url, m.model, m.sampling()] for m in gateway.chain(s)] for s in STEPS
+                },
                 "retrieval": [PER_QUERY_K, MAX_SOURCES, CONTEXT_CHAR_BUDGET],
                 "index": getattr(index, "fingerprint", None),
                 "manifest": [manifest.as_of, hashlib.sha256(repr(sorted(manifest.docs.items())).encode()).hexdigest()],
@@ -169,7 +156,7 @@ class Planner:
 
     async def _run(self, scenario: str, max_cost_usd: float) -> PlanResult:
         started = time.perf_counter()
-        ledger = _Ledger(cap_usd=max_cost_usd)
+        ledger = RequestBudget(cap_usd=max_cost_usd)
 
         queries = await self.decompose(scenario, ledger)
         sources = await asyncio.to_thread(self.retrieve, queries)  # CPU work off the event loop
@@ -185,18 +172,18 @@ class Planner:
         if not response.plan and not response.not_allowed:
             response.open_questions.append(NO_SUPPORTED_PLAN)
         response.usage = Usage(
-            cost_usd=round(ledger.cost_usd, 6),
+            cost_usd=round(ledger.spent_usd, 6),
             input_tokens=ledger.input_tokens,
             output_tokens=ledger.output_tokens,
             latency_ms=int((time.perf_counter() - started) * 1000),
-            models=ledger.models,
+            models=[ModelUse(step=step, model=model_id) for step, model_id in ledger.calls],
         )
         return PlanResult(response=response, sources=sources, dropped=dropped)
 
     # ---- steps ---------------------------------------------------------------------------------
-    async def decompose(self, scenario: str, ledger: "_Ledger | None" = None) -> list[str]:
+    async def decompose(self, scenario: str, ledger: RequestBudget | None = None) -> list[str]:
         """Scenario -> search queries (the scenario itself is always the first query)."""
-        ledger = ledger or _Ledger(cap_usd=float("inf"))
+        ledger = ledger or RequestBudget(cap_usd=float("inf"))
         decomposition = await self._call_json(
             "decompose", DECOMPOSE_SYSTEM, f"Scenario:\n{scenario}", Decomposition, ledger, 1024
         )
@@ -277,7 +264,7 @@ class Planner:
         response = PlanResponse(plan=plan, not_allowed=not_allowed, open_questions=draft.open_questions, usage=Usage())
         return response, dropped
 
-    async def _check_support(self, response: PlanResponse, dropped: list[dict], ledger: _Ledger) -> None:
+    async def _check_support(self, response: PlanResponse, dropped: list[dict], ledger: RequestBudget) -> None:
         """Ask the verify model whether each surviving quote supports its claim.
 
         Unsupported claims are not silently deleted: they become open questions, so the user sees
@@ -331,38 +318,62 @@ class Planner:
         system: str,
         user: str,
         shape: type[BaseModel],
-        ledger: _Ledger,
+        ledger: RequestBudget,
         max_tokens: int,
     ):
-        model = self._models[step]
         prompt = user
         for attempt in range(2):
-            ledger.check()
-            resp = await self._llm.complete(model, system, prompt, max_tokens=max_tokens)
-            ledger.cost_usd += resp.cost_usd
-            ledger.input_tokens += resp.input_tokens
-            ledger.output_tokens += resp.output_tokens
-            ledger.models.append(ModelUse(step=step, model=model.id))
+            # The gateway enforces limits, retries, fallback and the cost caps (before the call).
+            resp = await self._gateway.complete(step, system, prompt, max_tokens, ledger)
             try:
                 return shape.model_validate(extract_json_object(resp.text))
             except (ValueError, ValidationError) as exc:
-                log.warning("%s: invalid JSON from %s (attempt %d): %s", step, model.id, attempt + 1, exc)
+                log.warning("%s: invalid JSON from %s (attempt %d): %s", step, resp.model_id, attempt + 1, exc)
                 prompt = (
                     f"{user}\n\nYour previous answer was not valid JSON for the required shape "
                     f"({str(exc)[:300]}). Return only the JSON object."
                 )
-        raise ModelOutputError(f"{step}: model {model.id} did not return valid JSON")
+        raise ModelOutputError(f"{step}: model {resp.model_id} did not return valid JSON")
 
 
-def models_for_steps(models: list[ModelConfig], model_id: str | None) -> dict[str, ModelConfig]:
-    """One model for every step (first configured, or MODEL_ID) until per-step selection exists."""
+STEP_ALIASES = {"understand": "decompose", "draft": "plan"}  # names used by the assignment guide
+
+
+def chains_for_steps(
+    models: list[ModelConfig], model_id: str | None = None, selected: dict | None = None
+) -> dict[str, list[str]]:
+    """Model chain per step: the chosen model first, then its fallbacks.
+
+    With a `config/selected.yaml` (written by `optimize`): its `steps` and `fallbacks`. Without
+    one: MODEL_ID (or the first configured model) for every step, and every other configured
+    model as a fallback, in config order.
+    """
     if not models:
         raise ValueError("no models configured")
-    by_id = {m.id: m for m in models}
-    if model_id and model_id not in by_id:
-        raise ValueError(f"MODEL_ID={model_id!r} is not in models.yaml ({sorted(by_id)})")
-    chosen = by_id[model_id] if model_id else models[0]
-    return {step: chosen for step in STEPS}
+    ids = [m.id for m in models]
+    if model_id and model_id not in ids:
+        raise ValueError(f"MODEL_ID={model_id!r} is not in models.yaml ({sorted(ids)})")
+    if selected:
+        steps = {STEP_ALIASES.get(k, k): v for k, v in (selected.get("steps") or {}).items()}
+        fallbacks = {STEP_ALIASES.get(k, k): v or [] for k, v in (selected.get("fallbacks") or {}).items()}
+        missing = set(STEPS) - set(steps)
+        if missing:
+            raise ValueError(f"selected config has no model for steps: {sorted(missing)}")
+        chains = {s: [steps[s], *[m for m in fallbacks.get(s, []) if m != steps[s]]] for s in STEPS}
+        unknown = {m for c in chains.values() for m in c} - set(ids)
+        if unknown:
+            raise ValueError(f"selected config references models not in models.yaml: {sorted(unknown)}")
+        return chains
+    primary = model_id or ids[0]
+    return {s: [primary, *[m for m in ids if m != primary]] for s in STEPS}
+
+
+def load_selected(path: pathlib.Path) -> dict | None:
+    if not path.is_file():
+        return None
+    import yaml
+
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or None
 
 
 def dump_result(result: PlanResult) -> str:

@@ -23,7 +23,7 @@ class StubPlanner:
 def _client(planner: StubPlanner) -> TestClient:
     # no `with`: skip the lifespan so no index or model is needed
     app.state.planner = planner
-    app.state.settings = SimpleNamespace(default_max_cost_usd=0.05)
+    app.state.settings = SimpleNamespace(default_max_cost_usd=0.05, per_request_cap_usd=0.10)
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -51,3 +51,9 @@ def test_budget_and_timeout_errors_map_to_envelope() -> None:
     assert (r.status_code, r.json()["error"]["type"]) == (402, "budget_exceeded")
     r = _client(StubPlanner(LLMTimeout("slow"))).post("/v1/plan", json={"scenario": "A broker wants to offer APIs."})
     assert (r.status_code, r.json()["error"]["type"]) == (504, "upstream_timeout")
+
+
+def test_request_cannot_raise_its_cap_above_the_configured_ceiling() -> None:
+    planner = StubPlanner()
+    _client(planner).post("/v1/plan", json={"scenario": "A broker wants to offer APIs.", "max_cost_usd": 5.0})
+    assert planner.caps == [0.10]
