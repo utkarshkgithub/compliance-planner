@@ -27,9 +27,9 @@ The project is built incrementally. Each change is measured against a fixed benc
 | `POST /v1/plan` with spec'd JSON and error envelope | Done | |
 | Evaluation set (23 scenarios) and benchmark harness | Done | See [Benchmarks](#benchmarks) |
 | Clause-aware chunking | **Next, decision pending** | Current chunker is measurably weak; see [Open decisions](#open-decisions) |
-| Model gateway: per-model rate limits, retries, fallback chains, strict budget caps | In progress | Built and unit-tested; not yet wired into the pipeline. See D12 |
-| Hosted per-token models (three cheap open models) | Blocked | Endpoints configured; the provider refuses calls until billing is enabled on the account |
-| Per-step model selection (`optimize`) | Not started | Needs the hosted models above |
+| Model gateway: per-model rate limits, retries, fallback chains, strict budget caps | Done | Every pipeline call goes through it; load- and failure-tested with real models (see [Parallel load and provider failure](#parallel-load-and-provider-failure)) |
+| Several models from different hosts | Done | Self-hosted `qwen3:8b` plus two hosted OpenAI-compatible endpoints (Qwen3.5-9B, Gemma-4-E4B) |
+| Per-step model selection (`optimize`) | Not started | Chains are already read from `config/selected.yaml` when present |
 | Python client library | Not started | |
 | Docker | Not started | `Dockerfile` / `docker-compose.yml` are stale (still reference a removed Neo4j service) |
 
@@ -158,6 +158,35 @@ The judge is the same model as the system under test (`qwen3:8b`), so absolute s
 - **Run 3** softened the support prompt to recover those claims. Accuracy did not move (55.0%), while hallucinations rose to 13.6% and one forbidden statement got through. **Run 3 was reverted; the run 2 prompt stays.** The remaining accuracy gap is in generation (quoting verbatim, completeness), not in how strictly claims are checked.
 - **Layout footnotes, end to end** (s05, s15, s16, s22, the scenarios touching amended clauses): mean accuracy 0.58 → 0.63, no stale citations either way. Four sampled scenarios cannot separate this from noise; the decision rests on the extraction measurements in D10.
 - Raw rows: `reports/eval/20261210-012522-run2-verify-fixes/`, `…-014313-run3-support-prompt/`, `…-020111-layout-footnotes-e2e/`, `…-014955-layout-footnotes-retrieval/`.
+
+**Response cache** (`cache-bench`, real pipeline runs on `qwen3:8b`): 5 scenarios asked twice, then 25 identical requests sent at once.
+
+| | Requests | Model calls | Latency p50 |
+|---|---|---|---|
+| First ask | 5 | 15 | 24.0 s |
+| Repeat ask | 5 (5 cache hits) | 0 | < 1 ms |
+| 25 identical concurrent requests | 25 | 3 (one pipeline run, 24 coalesced) | 36.5 s wall |
+
+Raw rows: `reports/eval/20261210-021630-qwen3-8b-cache/`.
+
+### Parallel load and provider failure
+
+`load-bench` fires 25 different scenarios at once through the real pipeline and gateway, and checks the gateway's own call log: the busiest 60-second window per model against its request limit, and the cost meter's token totals against the sum of every recorded call.
+
+| Run | Chain | Result | Rate limit (busiest 60 s / limit) | Calls served by fallback | Token totals exact |
+|---|---|---|---|---|---|
+| Normal load | Qwen3.5-9B → Gemma-4-E4B | 25 / 25 | 60 / 60 | 64 (primary returned unusable JSON) | yes |
+| Primary times out (5 s client timeout on `qwen3:8b`) | qwen3:8b → Gemma-4-E4B | 25 / 25 | 30 / 30 | 72 (219 timeouts on the primary) | yes |
+
+What the first attempts showed, and what changed:
+
+1. **A model that answers with unusable output did not trigger fallback.** Qwen3.5-9B is a reasoning model; with the decompose step's 1,024-token cap it spent the whole budget thinking and returned empty content. All 25 requests failed although a working fallback was configured. Now, when a model's output is still invalid after the one repair attempt, the step moves on to the next model in its chain.
+2. **The fallback model was cold.** The hosted endpoint had scaled to zero and answered `503 no upstreams available` during its ~3-minute start, faster than the retry backoff could wait out. Retries are now configurable (`MAX_RETRIES`, `RETRY_MAX_DELAY_S`); the run was repeated with both endpoints warm. Keeping a fallback warm is an operational decision, noted for the deployment.
+3. **The request limit was broken under failure: 55 calls in 60 s against a limit of 30.** The limiter took a request slot, then queued for tokens; when timed-out calls returned their tokens, the queued calls started together. Requests and tokens are now admitted together at one instant. A replay of the same load pattern at 200× speed is a unit test: 55 on the old limiter, 30 on the new one.
+
+Latency in these runs (p50 ~3–8 minutes) is dominated by deliberately low request limits and by the forced timeouts, not by the models. Cost: both hosted endpoints are billed per GPU-second (H100 and A100-40GB); together they cost $3.39 for about 40 minutes up, including idle time and cold starts, according to the provider's billing report. Their per-token price in `models.yaml` is therefore 0, like the self-hosted model.
+
+Raw rows: `reports/eval/20261210-023109-normal-load/`, `reports/eval/20261210-024808-timeout-fallback-load/`; the failing first attempts are kept in `…-022356-normal-load/`, `…-022759-normal-load/` and `…-023508-timeout-fallback-load/`.
 
 The engineering log, `docs/engineering-log.md`, records each failure along the way and how it was resolved.
 

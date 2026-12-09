@@ -136,3 +136,27 @@ Replaying the baseline's rejected citations, 23 of 29 now pass. The 6 still reje
 
 **What I did.** I stopped and asked for billing to be enabled instead of working around it. The gateway should treat this response as non-retryable and move straight to the next model in the chain.
 
+### 16. A model that answered badly never triggered fallback
+
+**What failed.** In the first parallel load test, all 25 requests failed with "invalid JSON", although a second, working model was configured as fallback.
+
+**Why.** The primary (Qwen3.5-9B) is a reasoning model. With the decompose step's 1,024-token cap it spent every token thinking and returned empty content. My gateway only fell back on transport failures (429, 5xx, timeouts). An HTTP 200 with useless content counted as success, so the request failed on the primary alone.
+
+**What I did.** When a model's output is still invalid after the one repair attempt, the step now moves to the next model in its chain. On the rerun, 25 of 25 succeeded and 64 calls were answered by the fallback.
+
+### 17. The fallback model was asleep
+
+**What failed.** After that fix, all 75 fallback calls failed with `503 no upstreams available`.
+
+**Why.** The hosted fallback endpoint scales to zero after 5 idle minutes, and a cold start takes about 3 minutes. While starting, it rejects requests instead of queueing them. Two retries with 1 and 2 second backoff could not wait that out.
+
+**What I did.** I made retries configurable (`MAX_RETRIES`, `RETRY_MAX_DELAY_S`) and reran with the endpoint warm. The real lesson is operational: a fallback that is cold when the primary fails is no fallback. In production it needs a warm minimum or a provider that does not scale to zero.
+
+### 18. The rate limiter broke its own limit when the provider failed
+
+**What failed.** With the primary timing out on every call, the load test counted 55 calls to it inside one 60-second window, against a limit of 30. The unit tests had passed.
+
+**Why.** The limiter took a request slot first and then waited for token capacity. Under timeouts, many calls held request slots while queueing for tokens. Each timeout returned its tokens, so the queued calls started together, and the provider saw a burst. My first regression test did not reproduce it: it used a fake clock that advanced time for everyone at once, which cannot model calls that hold capacity while others wait.
+
+**What I did.** A call is now admitted only when both the request and token limits have room, and both are booked at the same instant. I replayed the exact load pattern at 100× speed against both versions: 55 starts in a window on the old limiter, 30 on the new one. That replay is now the regression test, and it fails on the old code. The rerun of the real load test showed 30 of 30.
+
