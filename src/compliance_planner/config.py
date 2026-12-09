@@ -25,6 +25,8 @@ class Settings:
     embedding_model: str
     fastembed_cache_path: str
     default_max_cost_usd: float
+    cache_max_entries: int  # response cache size; 0 disables the cache
+    cache_ttl_s: float
 
 
 def load_settings() -> Settings:
@@ -39,4 +41,6 @@ def load_settings() -> Settings:
         embedding_model=os.getenv("EMBEDDING_MODEL", "BAAI/bge-base-en-v1.5"),
         fastembed_cache_path=os.getenv("FASTEMBED_CACHE_PATH", "data/fastembed"),
         default_max_cost_usd=float(os.getenv("DEFAULT_MAX_COST_USD", "0.05")),
+        cache_max_entries=int(os.getenv("CACHE_MAX_ENTRIES", "512")),
+        cache_ttl_s=float(os.getenv("CACHE_TTL_S", "86400")),
     )

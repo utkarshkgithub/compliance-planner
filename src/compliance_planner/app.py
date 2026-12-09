@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 import logging
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -68,9 +68,10 @@ def health() -> dict[str, str]:
 
 
 @app.post("/v1/plan", response_model=PlanResponse)
-async def plan(req: PlanRequest, request: Request) -> PlanResponse:
+async def plan(req: PlanRequest, request: Request, response: Response) -> PlanResponse:
     cap = req.max_cost_usd if req.max_cost_usd is not None else request.app.state.settings.default_max_cost_usd
     result = await request.app.state.planner.run(req.scenario, cap)
+    response.headers["X-Cache"] = "hit" if result.cached else "miss"
     if result.dropped:
         log.info("verification removed %d item(s): %s", len(result.dropped), result.dropped)
     return result.response

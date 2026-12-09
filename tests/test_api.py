@@ -37,6 +37,7 @@ def test_plan_ok_uses_default_cap() -> None:
     assert r.status_code == 200
     assert set(r.json()) == {"plan", "not_allowed", "open_questions", "usage"}
     assert planner.caps == [0.05]
+    assert r.headers["X-Cache"] == "miss"  # cache status is a header, so the JSON shape stays exact
 
 
 def test_invalid_request_envelope() -> None:

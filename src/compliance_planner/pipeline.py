@@ -1,13 +1,15 @@
-"""decompose (LLM) -> retrieve (local) -> plan (LLM) -> verify (code)."""
+"""decompose (LLM) -> retrieve (local) -> plan (LLM) -> verify (code quote check + LLM support check)."""
 
 import asyncio
 from dataclasses import dataclass, field
+import hashlib
 import json
 import logging
 import time
 
 from pydantic import BaseModel, ValidationError
 
+from compliance_planner.cache import ResponseCache, fingerprint
 from compliance_planner.index import Chunk, Index
 from compliance_planner.llm import LLMClient, ModelConfig, extract_json_object
 from compliance_planner.precedence import Manifest
@@ -18,6 +20,7 @@ from compliance_planner.schemas import (
     DraftPlan,
     ModelUse,
     NotAllowed,
+    OpenQuestion,
     PlanResponse,
     PlanStep,
     Usage,
@@ -26,7 +29,7 @@ from compliance_planner.verify import match_quote
 
 log = logging.getLogger(__name__)
 
-STEPS = ("decompose", "plan")
+STEPS = ("decompose", "plan", "verify")
 
 PER_QUERY_K = 6
 MAX_SOURCES = 18
@@ -63,7 +66,9 @@ in open_questions instead of guessing.
 3. Precedence: a superseding or amending document prevails over the document it amends; a FAQ \
 is lower authority than the circulars; regulations prevail over circulars. When sources conflict, \
 follow the prevailing one and say in "why" which document you relied on.
-4. plan: the concrete steps and conditions needed to do the scenario compliantly.
+4. plan: the concrete steps and conditions needed to do the scenario compliantly. Be complete: \
+one step for every requirement in the sources that applies (registration or empanelment of each \
+actor, technical controls, dates and deadlines, penalties), keeping specific numbers and dates.
 5. not_allowed: anything in the scenario the rules forbid, with the nearest allowed alternative.
 6. open_questions: points the sources do not settle, and why.
 
@@ -71,6 +76,30 @@ Return only JSON with this shape:
 {"plan": [{"step": "...", "why": "...", "citations": [{"source": "S1", "quote": "..."}]}],
  "not_allowed": [{"what": "...", "alternative": "...", "citations": [{"source": "S2", "quote": "..."}]}],
  "open_questions": [{"question": "...", "why_unclear": "..."}]}"""
+
+
+SUPPORT_SYSTEM = """You check a compliance answer against its sources. For each numbered claim you \
+get the claim and the exact text quoted from the cited document. Decide whether the quoted text \
+supports the claim: it must state it or directly imply it. Related-but-different content, or a \
+claim that adds conditions, numbers or dates the quote does not contain, is not supported.
+Return only JSON: {"results": [{"id": 1, "supported": true}, ...]}"""
+
+NO_SUPPORTED_PLAN = OpenQuestion(
+    question="Can a compliant plan for this scenario be established from the documents?",
+    why_unclear=(
+        "None of the drafted steps could be backed by text in the retrieved documents, so no plan is "
+        "given rather than an unsupported one."
+    ),
+)
+
+
+class _Verdict(BaseModel):
+    id: int
+    supported: bool
+
+
+class _Verdicts(BaseModel):
+    results: list[_Verdict]
 
 
 @dataclass
@@ -82,7 +111,7 @@ class _Ledger:
     models: list[ModelUse] = field(default_factory=list)
 
     def check(self) -> None:
-        # Phase 1: checked before each call, so one call can overshoot the cap. Pre-call cost
+        # Checked before each call, so one call can overshoot the cap. Pre-call cost
         # estimation (never overspend) comes with the optimisation phase.
         if self.cost_usd > 0 and self.cost_usd >= self.cap_usd:
             raise BudgetExceeded(f"request cost ${self.cost_usd:.4f} reached the cap ${self.cap_usd:.4f}")
@@ -93,6 +122,7 @@ class PlanResult:
     response: PlanResponse
     sources: list[Chunk]
     dropped: list[dict]  # claims removed by verification, for inspection
+    cached: bool = False  # served from the response cache (no model calls, no cost)
 
 
 class Planner:
@@ -102,6 +132,7 @@ class Planner:
         manifest: Manifest,
         llm: LLMClient,
         models_by_step: dict[str, ModelConfig],
+        cache: "ResponseCache[PlanResult] | None" = None,
     ) -> None:
         missing = set(STEPS) - set(models_by_step)
         if missing:
@@ -111,8 +142,32 @@ class Planner:
         self._llm = llm
         self._models = models_by_step
         self._allowed_docs = {d for d in manifest.docs if manifest.in_force(d)}
+        self._cache = cache
+        self.config_fingerprint = fingerprint(
+            {
+                "prompts": [DECOMPOSE_SYSTEM, PLAN_SYSTEM, SUPPORT_SYSTEM],
+                "models": {s: [m.id, m.api, m.base_url, m.model, m.sampling()] for s, m in models_by_step.items()},
+                "retrieval": [PER_QUERY_K, MAX_SOURCES, CONTEXT_CHAR_BUDGET],
+                "index": getattr(index, "fingerprint", None),
+                "manifest": [manifest.as_of, hashlib.sha256(repr(sorted(manifest.docs.items())).encode()).hexdigest()],
+            }
+        )
 
     async def run(self, scenario: str, max_cost_usd: float) -> PlanResult:
+        """Answer a scenario; identical scenarios under the same configuration are served from cache."""
+        if self._cache is None:
+            return await self._run(scenario, max_cost_usd)
+        started = time.perf_counter()
+        key = self._cache.key(scenario, self.config_fingerprint)
+        result, hit = await self._cache.get_or_compute(key, lambda: self._run(scenario, max_cost_usd))
+        if not hit:
+            return result
+        # A cached answer costs nothing for this request: report this request's own usage.
+        response = result.response.model_copy(deep=True)
+        response.usage = Usage(latency_ms=int((time.perf_counter() - started) * 1000))
+        return PlanResult(response=response, sources=result.sources, dropped=result.dropped, cached=True)
+
+    async def _run(self, scenario: str, max_cost_usd: float) -> PlanResult:
         started = time.perf_counter()
         ledger = _Ledger(cap_usd=max_cost_usd)
 
@@ -126,6 +181,9 @@ class Planner:
         draft = await self._call_json("plan", PLAN_SYSTEM, user, DraftPlan, ledger, 6144)
 
         response, dropped = self._verify(draft, sources)
+        await self._check_support(response, dropped, ledger)
+        if not response.plan and not response.not_allowed:
+            response.open_questions.append(NO_SUPPORTED_PLAN)
         response.usage = Usage(
             cost_usd=round(ledger.cost_usd, 6),
             input_tokens=ledger.input_tokens,
@@ -158,9 +216,11 @@ class Planner:
                 for extra in self._index.nearest_in_doc(a.by, qv, k=1):
                     picked.setdefault(extra.id, extra)
 
+        # Documents of uncertain status fill remaining slots only after everything else.
+        ordered = sorted(picked.values(), key=lambda c: self._manifest.uncertain(c.doc))
         chosen: list[Chunk] = []
         used = 0
-        for c in picked.values():
+        for c in ordered:
             if len(chosen) >= MAX_SOURCES or used + len(c.text) > CONTEXT_CHAR_BUDGET:
                 continue
             chosen.append(c)
@@ -178,13 +238,24 @@ class Planner:
         by_label = {f"S{i}": c for i, c in enumerate(sources, start=1)}
         dropped: list[dict] = []
 
+        def locate(cit: DraftCitation) -> tuple[Chunk, str] | None:
+            cited = by_label.get(cit.source.strip().strip("[]").upper())
+            if cited and (span := match_quote(cit.quote, cited.text)):
+                return cited, span
+            # The quote may be real but attributed to the wrong label: repair it if exactly
+            # one other source contains it (an ambiguous match is not guessed).
+            found = [(c, sp) for c in sources if c is not cited and (sp := match_quote(cit.quote, c.text))]
+            if len(found) == 1:
+                dropped.append({"kind": "label_repaired", "source": cit.source, "to": found[0][0].id})
+                return found[0]
+            return None
+
         def resolve(cits: list[DraftCitation]) -> list[Citation]:
             out = []
             for cit in cits:
-                chunk = by_label.get(cit.source.strip().strip("[]").upper())
-                span = match_quote(cit.quote, chunk.text) if chunk else None
-                if chunk and span:
-                    out.append(Citation(document=chunk.doc, page=chunk.page, quote=span))
+                hit = locate(cit)
+                if hit:
+                    out.append(Citation(document=hit[0].doc, page=hit[0].page, quote=hit[1]))
                 else:
                     dropped.append({"kind": "citation", "source": cit.source, "quote": cit.quote})
             return out
@@ -205,6 +276,53 @@ class Planner:
                 dropped.append({"kind": "not_allowed", "what": n.what})
         response = PlanResponse(plan=plan, not_allowed=not_allowed, open_questions=draft.open_questions, usage=Usage())
         return response, dropped
+
+    async def _check_support(self, response: PlanResponse, dropped: list[dict], ledger: _Ledger) -> None:
+        """Ask the verify model whether each surviving quote supports its claim.
+
+        Unsupported claims are not silently deleted: they become open questions, so the user sees
+        the point was raised but could not be backed. If the verifier itself fails to return a
+        usable verdict, claims are kept (the code check already guarantees the quotes are real).
+        """
+        claims = [(p.step, p.citations) for p in response.plan] + [
+            (f"Not allowed: {n.what}", n.citations) for n in response.not_allowed
+        ]
+        if not claims:
+            return
+        text = "\n\n".join(
+            f"{i}. CLAIM: {claim}\n   QUOTED: " + " | ".join(f'"{c.quote}" ({c.document}, p.{c.page})' for c in cits)
+            for i, (claim, cits) in enumerate(claims, start=1)
+        )
+        try:
+            verdicts = await self._call_json("verify", SUPPORT_SYSTEM, text, _Verdicts, ledger, 2048)
+        except ModelOutputError:
+            dropped.append({"kind": "support_check_failed"})
+            return
+        unsupported = {v.id for v in verdicts.results if not v.supported}
+
+        def move(claim: str, cits: list[Citation]) -> None:
+            where = "; ".join(f"{c.document} p.{c.page}" for c in cits)
+            response.open_questions.append(
+                OpenQuestion(
+                    question=f"Does this apply: {claim}?",
+                    why_unclear=f"The text cited for it ({where}) does not clearly state it, so it is not given as a confirmed step.",
+                )
+            )
+            dropped.append({"kind": "moved_to_open_questions", "claim": claim})
+
+        kept_plan = []
+        for i, p in enumerate(response.plan, start=1):
+            if i in unsupported:
+                move(p.step, p.citations)
+            else:
+                kept_plan.append(p)
+        kept_na = []
+        for j, n in enumerate(response.not_allowed, start=len(response.plan) + 1):
+            if j in unsupported:
+                move(f"Not allowed: {n.what}", n.citations)
+            else:
+                kept_na.append(n)
+        response.plan, response.not_allowed = kept_plan, kept_na
 
     # ---- LLM helper ----------------------------------------------------------------------------
     async def _call_json(
@@ -237,7 +355,7 @@ class Planner:
 
 
 def models_for_steps(models: list[ModelConfig], model_id: str | None) -> dict[str, ModelConfig]:
-    """Phase 1: one model for every step (first configured, or MODEL_ID)."""
+    """One model for every step (first configured, or MODEL_ID) until per-step selection exists."""
     if not models:
         raise ValueError("no models configured")
     by_id = {m.id: m for m in models}

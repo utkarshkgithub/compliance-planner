@@ -60,7 +60,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
 
     async def go() -> dict:
         async with LLMClient() as llm:
-            planner = build_planner(s, llm)
+            planner = build_planner(s, llm, use_cache=False)  # every scenario must really run
             queries = await ev.queries_for(planner, scenarios, pathlib.Path("data/eval/queries.json"))
             report = {"label": args.label, "retrieval": ev.evaluate_retrieval(planner, scenarios, queries)}
             if not args.retrieval_only:
@@ -92,6 +92,29 @@ def cmd_eval(args: argparse.Namespace) -> None:
     print(f"report: {out}")
 
 
+def cmd_cache_bench(args: argparse.Namespace) -> None:
+    from compliance_planner import evaluation as ev
+
+    s = load_settings()
+    scenarios = ev.load_scenarios(pathlib.Path(args.scenarios), set(args.ids.split(",")))
+    (burst,) = ev.load_scenarios(pathlib.Path(args.scenarios), {args.burst_id})
+    out = ev.run_dir(pathlib.Path("reports/eval"), args.label + "-cache")
+
+    async def go() -> dict:
+        async with LLMClient() as llm:
+            planner = build_planner(s, llm, use_cache=True)
+            return await ev.evaluate_cache(planner, scenarios, burst, args.concurrency, s.default_max_cost_usd)
+
+    report = asyncio.run(go())
+    report["summary"]["model"] = s.model_id
+    with (out / "cache_rows.jsonl").open("w", encoding="utf-8") as f:
+        for row in report["rows"]:
+            f.write(json.dumps(row) + "\n")
+    (out / "summary.json").write_text(json.dumps(report["summary"], indent=2))
+    print(json.dumps(report["summary"], indent=2))
+    print(f"report: {out}")
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     parser = argparse.ArgumentParser(prog="compliance-planner")
@@ -110,6 +133,13 @@ def main() -> None:
     ev.add_argument("--label", default="run", help="name for the report directory")
     ev.add_argument("--retrieval-only", action="store_true", help="only score retrieval (no answer generation)")
     ev.set_defaults(func=cmd_eval)
+    cb = sub.add_parser("cache-bench", help="measure the response cache with real pipeline runs")
+    cb.add_argument("--scenarios", default="eval/scenarios.jsonl")
+    cb.add_argument("--ids", default="s03,s09,s11,s12,s19", help="scenarios for the cold/warm passes")
+    cb.add_argument("--burst-id", default="s20", help="scenario sent as one burst of identical concurrent requests")
+    cb.add_argument("--concurrency", type=int, default=25)
+    cb.add_argument("--label", default="run")
+    cb.set_defaults(func=cmd_cache_bench)
     args = parser.parse_args()
     args.func(args)
 
