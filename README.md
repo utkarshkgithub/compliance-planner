@@ -1,32 +1,279 @@
 # Compliance Planner
 
-SEBI/NSE algorithmic trading compliance planner.
+Compliance Planner answers business questions about Indian algorithmic-trading rules. Given a scenario, such as *"a fintech wants to place orders for its users through a broker's API with one shared key"*, it returns three lists, each grounded in 16 SEBI and NSE documents:
 
-## Quick Setup (`uv`)
+- **Plan**: the steps and conditions that make the scenario compliant.
+- **Not allowed**: anything the rules forbid, with the nearest allowed alternative.
+- **Open questions**: points the documents do not settle.
 
-1. Install dependencies (Python 3.13 managed via `uv`):
-   ```bash
-   uv sync
-   ```
+Every plan step and every "not allowed" item carries citations (document, page, verbatim quote). Where documents conflict, the rule currently in force wins, and the answer names the document it relied on.
 
-2. Configure environment and models:
-   ```bash
-   cp .env.example .env
-   ```
+The project is built incrementally. Each change is measured against a fixed benchmark before it is kept. This README is the running record of what exists, why it was built that way, and what the numbers say.
 
-3. Start Neo4j and the API with Docker Compose:
-   ```bash
-   docker compose up -d
-   ```
-   Neo4j Browser is available at `http://localhost:7474` and the API at `http://localhost:8000/health`.
+> Engineering exercise, not legal advice.
 
-4. Ingest documents into Neo4j (dynamic metadata, authority graph, `BAAI/bge-base-en-v1.5` vector embeddings, and optional `--enrich` semantic clause-override extraction):
-   ```bash
-   uv run python -m compliance_planner.graph --docs ./documents
-   uv run python -m compliance_planner.graph --docs ./documents --enrich
-   ```
+---
 
-5. Run tests:
-   ```bash
-   uv run pytest -v
-   ```
+## Progress
+
+| Area | State | Notes |
+|---|---|---|
+| Document ingestion (PDF, DOCX, OCR, struck-through text) | Done | Page-accurate text; OCR only for image-only regions |
+| Precedence of documents (in force / amended / superseded) | Done | Hand-verified `documents/manifest.yaml` |
+| Hybrid retrieval (BM25 + embeddings) | Done | Local, in-memory |
+| Pipeline: decompose → retrieve → plan → verify | Done | Verify = code quote check + one LLM support check per answer |
+| Footnote handling (prior wording of amended clauses) | Done | Layout-based, replaces a regex; see D10 |
+| Response cache for repeated scenarios | Done | Exact match, config-fingerprinted, single-flight; see D11 |
+| `POST /v1/plan` with spec'd JSON and error envelope | Done | |
+| Evaluation set (23 scenarios) and benchmark harness | Done | See [Benchmarks](#benchmarks) |
+| Clause-aware chunking | **Next, decision pending** | Current chunker is measurably weak; see [Open decisions](#open-decisions) |
+| Model gateway: per-model rate limits, retries, fallback chains, strict budget caps | In progress | Built and unit-tested; not yet wired into the pipeline. See D12 |
+| Hosted per-token models (three cheap open models) | Blocked | Endpoints configured; the provider refuses calls until billing is enabled on the account |
+| Per-step model selection (`optimize`) | Not started | Needs the hosted models above |
+| Python client library | Not started | |
+| Docker | Not started | `Dockerfile` / `docker-compose.yml` are stale (still reference a removed Neo4j service) |
+
+---
+
+## How it works
+
+```
+documents/ ──ingest──► data/index/  (chunks.jsonl + embeddings.npy)
+documents/manifest.yaml  (which document is in force, which amends which)
+
+POST /v1/plan
+  1. decompose  (LLM)   scenario → 3–6 search queries
+  2. retrieve   (local) BM25 + cosine, fused by reciprocal rank; superseded documents excluded;
+                        passages from amending documents pulled in next to the passages they amend
+  3. plan       (LLM)   JSON plan / not_allowed / open_questions, citing sources by label (S1, S2…)
+  4. verify     (code)  label → document + page resolved by the system; quote must appear in the
+                        cited passage; claims left without a valid citation are removed
+```
+
+**Why these stages.**
+
+- **Decompose.** A scenario usually involves several actors and activities, for example a research analyst, a black-box algo and several brokers. A single query against the whole scenario reliably misses some of the rules. Splitting it into focused queries is cheap and widens recall.
+- **Retrieve.** Retrieval uses no LLM, so it is deterministic, free and fast. Two signals are combined because they fail differently: keyword search finds exact terms ("static IP", "10 OPS"), while embeddings find paraphrases ("hidden strategy logic" → "black box").
+- **Plan.** The model never writes a document name or a page number. It cites a source label, and the system maps the label back to the document and page. This removes invented filenames and page numbers by construction.
+- **Verify.** Verification is plain string matching, so it cannot itself hallucinate. A quote is accepted if it appears in the cited passage, either exactly or with small PDF-extraction noise. The text returned to the user is always copied from the document, never from the model.
+
+**Precedence is data, not inference.** The corpus is fixed and small (16 files). Who supersedes or amends whom is recorded once in `documents/manifest.yaml`, checked against each document's own wording ("replaces", "shall stand revised", the FAQ disclaimer), and covered by tests.
+
+The alternative was an earlier heuristic module, about 300 lines of regex over cover pages. It was removed. A single wrong guess there silently hides a rule that is in force, and the guesses could not be audited.
+
+Superseded versions (10 → 11, 13 → 14) are never retrieved. Amended documents carry a note in the prompt naming the amending document and saying that it prevails.
+
+---
+
+## Design decisions
+
+Each decision records the options considered and the reason for the choice. Decisions marked *measured* were taken from benchmark numbers.
+
+| # | Decision | Alternatives considered | Reason |
+|---|---|---|---|
+| D1 | Precedence in a hand-checked manifest | Regex heuristics; LLM extraction at ingest | Exact and auditable for a fixed 16-document corpus; trivial to change. LLM extraction is the path if the corpus becomes open-ended. |
+| D2 | Local index (`chunks.jsonl` + `embeddings.npy`, numpy + BM25) | Neo4j graph; SQLite FTS5 + sqlite-vec | About 2k chunks fit in memory, and search takes milliseconds. A database service added operational weight without adding retrieval quality. |
+| D3 | Local CPU embeddings (`BAAI/bge-base-en-v1.5`, fastembed) | Hosted embedding API | Query-time search does not depend on any external service, and there is no per-query cost. |
+| D4 | Citations by source label; verbatim-quote check in code | Trust model-written citations; LLM-only verification | Removes invented pages and filenames by construction, and gives a deterministic hallucination signal. |
+| D5 | Async from the first version (FastAPI + one shared `httpx.AsyncClient`) | Sync first, async later | Serving 25 parallel requests is a requirement, and converting sync code to async later amounts to a rewrite. |
+| D6 | JSON through prompt + Pydantic validation + one repair retry | Provider-specific structured-output modes | Portable across OpenAI-compatible and Anthropic APIs, including small local models. |
+| D7 | Benchmark before tuning | Tune by inspection | Changes to chunking, prompts or models are kept only if the numbers improve. |
+| D8 | Sampling settings per model in config (`sampling: {temperature, top_p, seed}`), Qwen3 at 0.6 / 0.95 | Global temperature 0 | Qwen documents that greedy decoding degrades its thinking mode and can cause endless repetition. Each provider has different recommended values, so they live with the model entry; a fixed seed keeps sampled runs comparable. |
+| D9 | Document 16 marked `uncertain`: citable, flagged in the prompt, never prevails, ranked last | Treat as in force; exclude it | Its status could not be confirmed from the corpus. Excluding it loses content no other document has; trusting it fully risks citing a rule that is no longer current. |
+| D10 | Footnotes removed by page layout (*measured*) | Regex on footnote wording ("Prior to its substitution … read as under") | The regex only knew one document's phrasing. Layout (smaller-than-body font in the lower part of the page) is document-independent. Measured: old-wording markers 42 → 0, page-furniture lines 342 → 84, source recall unchanged at 91.7%. |
+| D11 | Exact-match response cache keyed on normalized scenario + config fingerprint, with single-flight | Semantic (embedding-similarity) cache; no cache | Compliance answers must not be reused for a merely *similar* question. The fingerprint covers prompts, models, sampling, retrieval constants, index and manifest, so any change invalidates old answers. Single-flight makes 25 identical concurrent requests cost one pipeline run. Failures are never cached. |
+| D12 | Gateway: reserve-then-settle cost meter, exact 60 s sliding-window limits, retry with backoff then fall back along a per-step chain | Token bucket; check budget after each call | "Never overspend" only holds if cost is reserved *before* a call at its worst case. A token bucket admits a burst plus refill, up to twice the limit in one minute; a sliding window cannot. |
+
+---
+
+## Benchmarks
+
+### Evaluation set
+
+`eval/scenarios.jsonl` holds 23 scenarios, written by reading the documents directly. Every gold page reference was checked against the extracted page text.
+
+| Category | Count | Example |
+|---|---|---|
+| Plan (what must be done) | 7 | Broker lets retail clients run their own Python strategies via API |
+| Not allowed | 10 | One shared API key for all users; matching API clients' orders internally |
+| Amended / replaced document | 6 | Call recordings for institutional clients (RA Regulations 2026 vs. 2025); ISO-only empanelment after the corrigendum; market orders (2026 NNF circular replaces 2025) |
+| Not settled by the documents | 4 | Consequence of missing the 3-month ISO deadline; copy-trading; empanelment fee |
+
+Each scenario lists the key points a correct answer must contain, the section each point belongs in, and the gold citations (document plus acceptable pages). The categories overlap, which is why the counts sum to more than 23.
+
+### Metrics and how they are measured
+
+| Metric | Definition |
+|---|---|
+| **Source recall** (retrieval) | Share of gold citations whose (document, page) appears among the passages given to the model. Decomposition queries are cached, so retrieval variants are compared on identical queries without any generation calls. |
+| **Accuracy** | Mean share of key points the answer states, as graded by an LLM judge against a fixed rubric (same meaning counts; vague or partial does not). |
+| **Hallucination rate** | Share of claims in the **final** answer whose quoted text does not support the claim, as graded by the judge. Quotes that do not exist in the source are removed before this point, so this measures what a user actually sees. |
+| **Pre-verification unsupported rate** | The same share measured on the model's draft, before code verification. The gap between this rate and the hallucination rate is what the verifier removes. |
+| **Citation recall** | Share of gold (document, page) pairs that the final answer cites. |
+| **Not-allowed / open-question detection** | Whether the answer has at least one item in the expected section, on the scenarios that require one. |
+| **Cost per answer, latency** | From the `usage` block of each response; latency is end-to-end p50 and p95. |
+
+The judge is the same model as the system under test (`qwen3:8b`), so absolute scores carry self-grading bias. Comparisons between runs remain valid because the judge is held fixed.
+
+### Results
+
+**Run 1: baseline** (2026-12-10). One model (`qwen3:8b`, Q4, Ollama on an NVIDIA A100) for every step and as judge, sampled at temperature 0.6 / top_p 0.95 with a fixed seed. Page-bounded regex chunker, 2,153 chunks, 18 sources per request.
+
+| Metric | Value |
+|---|---|
+| Source recall | 91.7% (18 of 22 scenarios at full recall) |
+| Accuracy (key points covered) | 66.5% |
+| Hallucination rate (final answer) | 27.7% (18 of 65 claims) |
+| Pre-verification unsupported rate | 44.7% (the code check dropped 20 of 85 draft claims) |
+| Citation recall | 62.5% |
+| Not-allowed detection | 90% |
+| Open-question detection | 100% |
+| Cost per answer | $0 (self-hosted; GPU time not priced in `models.yaml`) |
+| Tokens per answer | 6.8k input / 1.9k output |
+| Stale (superseded) citations | 0 |
+| Latency p50 / p95 | 20.1 s / 37.3 s |
+
+**Reading the baseline.**
+- **Generation, not retrieval, is the main source of error.** Retrieval places 92% of the gold pages in front of the model, yet only two-thirds of key points reach the answer. Of the 11 scenarios scoring below 60%, 8 had every gold page retrieved. Typical misses are the specific, decisive facts (empanelment as an algo provider, the 1 April 2026 applicability date, the penalty amounts), not whole topics.
+- **The code verifier is doing real work.** It removed 20 of 85 draft claims whose quotes do not exist in the cited source. Of the claims that survive, the judge still rates 28% as not supported by their quote. That points to a missing semantic support check inside the pipeline.
+- **Precedence holds.** No answer cites a superseded document. Decisions in the scenarios are mostly put in the right section: 90% not-allowed detection, 100% open-question detection.
+- **Caveat.** The judge is the model under test. A manual spot check of its verdicts is pending, so these absolute numbers are provisional; comparisons between runs remain valid.
+- Raw rows: `reports/eval/20261210-003557-baseline/`.
+
+**Runs 2 and 3: verifier fixes and an LLM support check.** Accuracy now subtracts forbidden statements (`must_not_include`), and quality = accuracy × (1 − hallucination rate). Five scenarios are held out from tuning.
+
+| Metric | Baseline | Run 2: verifier fixes + strict support check | Run 3: softer support prompt |
+|---|---|---|---|
+| Quality | 0.481 | **0.504** | 0.475 |
+| Accuracy | 66.5% | 54.9% | 55.0% |
+| Accuracy, holdout (5) | n/a | 80.0% | 66.7% |
+| Hallucination rate | 27.7% | **8.2%** | 13.6% |
+| Claims moved to open questions | n/a | 30 | 28 |
+| Forbidden statements made | n/a | 0 | 1 |
+| Citation recall | 62.5% | 54.5% | 60.6% |
+| Not-allowed detection | 90% | 80% | 100% |
+| Latency p50 / p95 | 20.1 / 37.3 s | 27.4 / 37.3 s | 27.6 / 34.7 s |
+
+- **Run 2** cut the hallucination rate from 28% to 8%. Unsupported claims are now moved to open questions instead of shown. Accuracy fell because the model often paraphrases inside its "quotes" (s01 lost all six steps this way, correctly), and the strict prompt also moved some correct claims.
+- **Run 3** softened the support prompt to recover those claims. Accuracy did not move (55.0%), while hallucinations rose to 13.6% and one forbidden statement got through. **Run 3 was reverted; the run 2 prompt stays.** The remaining accuracy gap is in generation (quoting verbatim, completeness), not in how strictly claims are checked.
+- **Layout footnotes, end to end** (s05, s15, s16, s22, the scenarios touching amended clauses): mean accuracy 0.58 → 0.63, no stale citations either way. Four sampled scenarios cannot separate this from noise; the decision rests on the extraction measurements in D10.
+- Raw rows: `reports/eval/20261210-012522-run2-verify-fixes/`, `…-014313-run3-support-prompt/`, `…-020111-layout-footnotes-e2e/`, `…-014955-layout-footnotes-retrieval/`.
+
+The engineering log, `docs/engineering-log.md`, records each failure along the way and how it was resolved.
+
+---
+
+## Open decisions
+
+**Chunking strategy.** The current chunker splits each page separately, at every numbered line. Measured on the built index:
+
+- 22% of chunks are under 200 characters, for example `"2.4.5.1.2. TWAP 2.4.5.1.3. VWAP"`. They carry no meaning on their own, yet each one takes a source slot.
+- About 500 chunks end at a page break in the middle of a sentence, so a rule that continues onto the next page is split in two.
+- 624 chunks carry no section heading, and page furniture ("Page 24 of 38") appears as standalone chunks.
+- 48 chunks exceed the size cap, and some tables are included twice.
+
+In the baseline, every request fills all 18 source slots, and the misses on s02, s11, s18 and s21 are passages that were crowded out.
+
+The proposed replacement:
+
+- Chunk each document as a whole, with a map back to page numbers.
+- Split at clause boundaries, merge small sibling clauses, and split oversized ones at sentence boundaries.
+- Prefix each chunk with its heading path, for search only.
+- Take the cited page from where the quote actually falls.
+
+It will be kept only if source recall and accuracy improve on this benchmark.
+
+---
+
+## Running it
+
+Requirements: Python 3.13, [uv](https://docs.astral.sh/uv/), `tesseract-ocr` (optional; used for text that exists only as images), and any OpenAI-compatible or Anthropic chat model.
+
+```bash
+uv sync
+cp .env.example .env                           # keys, cost cap, paths
+
+# 1. Build the index (extraction + OCR + embeddings; CPU-heavy, run once)
+uv run python -m compliance_planner.cli ingest
+
+# 2. Ask from the command line
+uv run python -m compliance_planner.cli ask "A fintech app with no SEBI registration wants to place orders for its users through a broker's API using one shared API key." --show-sources
+
+# 3. Serve the API
+uv run uvicorn compliance_planner.app:app --port 8000
+curl -s localhost:8000/v1/plan -H 'Content-Type: application/json' \
+  -d '{"scenario": "A broker wants to host its API order-routing server in Singapore."}'
+
+# 4. Benchmark
+uv run python -m compliance_planner.cli eval --retrieval-only    # minutes, retrieval only
+uv run python -m compliance_planner.cli eval --label my-run      # full end-to-end, judged
+uv run python -m compliance_planner.cli eval --ids s03,s09       # a subset
+
+# 5. Tests (no model or network needed)
+uv run pytest
+```
+
+Benchmark reports are written to `reports/eval/<timestamp>-<label>/` (`summary.json` plus per-scenario rows with the full answers).
+
+### Configuration
+
+**Models.** Models are listed in `config/models.yaml`, and adding or swapping one is a config change only:
+
+```yaml
+models:
+  - id: qwen3-8b-local
+    api: openai                      # openai | anthropic
+    base_url: http://localhost:11434/v1
+    api_key_env: ""                  # env var holding the key ("" for none)
+    model: qwen3:8b
+    price_per_million_tokens: {input: 0.0, output: 0.0}
+    limits: {requests_per_minute: 30, tokens_per_minute: 200000}
+    timeout_s: 300                   # optional
+    headers_env: {}                  # optional extra headers read from env vars
+    sampling: {temperature: 0.6, top_p: 0.95, seed: 42}   # optional; unset values are not sent
+```
+
+The first model is used for every step unless `MODEL_ID` is set. `JUDGE_MODEL_ID` selects the benchmark judge. To point at a different file, set `MODELS_CONFIG`.
+
+**Environment variables.** These are listed in `.env.example`:
+
+| Variable | Purpose |
+|---|---|
+| `DOCUMENTS_DIR` | Location of the documents |
+| `INDEX_DIR` | Location of the built index |
+| `MODELS_CONFIG`, `MODEL_ID`, `JUDGE_MODEL_ID` | Model selection |
+| `EMBEDDING_MODEL` | Embedding model for the index and queries |
+| `DEFAULT_MAX_COST_USD` | Per-request cost cap when a request does not set one |
+
+### API
+
+`POST /v1/plan` takes `{"scenario": str, "max_cost_usd": float?}` and returns `plan`, `not_allowed`, `open_questions` and `usage`, exactly as specified. Errors use `{"error": {"type", "message"}}`:
+
+| Status | `type` | When |
+|---|---|---|
+| 422 | `invalid_request` | Bad input |
+| 402 | `budget_exceeded` | The request cost cap was reached |
+| 429 | `rate_limited` | The provider rate-limited the call |
+| 502 | `upstream_error`, `upstream_rejected`, `model_output_invalid` | Provider failure, rejected request, or unusable model output after one repair attempt |
+| 504 | `upstream_timeout` | The provider timed out |
+| 500 | `internal_error` | Unexpected error |
+
+---
+
+## Repository layout
+
+```
+config/models.yaml              model registry
+documents/                      the 16 source documents + manifest.yaml (precedence)
+eval/scenarios.jsonl            benchmark scenarios with key points and gold citations
+src/compliance_planner/
+  ingestion/                    PDF/DOCX extraction, OCR fallback, struck-text removal, segmentation
+  index.py                      index build/load, hybrid search
+  precedence.py                 manifest loading and validation
+  pipeline.py                   decompose → retrieve → plan → verify
+  verify.py                     quote matching
+  llm/                          OpenAI-compatible + Anthropic client, typed errors, cost
+  evaluation.py                 benchmark harness
+  app.py, schemas.py, cli.py    API, request/response models, command line
+tests/                          unit and API tests (fake model, fake index)
+```

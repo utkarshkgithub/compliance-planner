@@ -1,0 +1,138 @@
+# Engineering log
+
+A running record of what failed, why it failed, and what I changed. Entries are in the order I hit them. Numbers come from the benchmark reports in `reports/eval/`.
+
+---
+
+### 1. Guessing document precedence with regex was not auditable
+
+**What failed.** The first version inferred "this document supersedes / amends that one" with about 300 lines of regex over the cover pages of each document.
+
+**Why.** Every wrong guess silently hid a rule that was still in force or surfaced one that was not. And I could not tell which guesses were wrong without reading the documents anyway.
+
+**What I did.** I read the opening pages of all 16 documents and wrote the relationships into `documents/manifest.yaml`: superseded, amended by (with scope), subordinate to. A loader validates the file and tests pin the key links. For a fixed corpus of 16 files, a hand-checked file is exact and easy to change.
+
+**Learning.** Where the facts are few and stable, write them down as data instead of inferring them.
+
+### 2. A graph database added weight without adding retrieval quality
+
+**What failed.** The original design stored chunks in Neo4j and walked "amended-by" edges.
+
+**Why.** About 2,000 chunks fit in memory. The only graph query I needed was a one-hop lookup that a dictionary does. The database also meant one more service to run for every test and every reviewer.
+
+**What I did.** I replaced it with `chunks.jsonl` + `embeddings.npy`, BM25 plus cosine similarity fused by reciprocal rank, and amendment lookups from the manifest.
+
+### 3. Long model calls came back empty
+
+**What failed.** Requests that ran longer than about 150 seconds returned an empty body instead of an answer.
+
+**Why.** The gateway in front of the GPU server answers long requests with an HTTP 303 redirect to a result URL. My HTTP client did not follow redirects, so it treated the redirect page as the response.
+
+**What I did.** I turned on redirect following in the single shared `httpx.AsyncClient` and left a comment explaining why.
+
+**Learning.** Check the status code before trusting a response body. "Empty" was a symptom, not the bug.
+
+### 4. Embedding the corpus on a laptop CPU was too slow
+
+**What failed.** Building the index on my laptop CPU was still not finished after 13 minutes.
+
+**Why.** Embedding about 2,000 passages with a base-size model is GPU work.
+
+**What I did.** I moved the full index build to a GPU job (about 5 minutes end to end). I kept query-time embeddings on CPU, which is a few milliseconds per query, and checked that both sides produce the same vectors. The rule I now follow: jobs under about 5 minutes run locally, longer ones run on the GPU machine.
+
+### 5. Benchmarks on different hardware are not comparable
+
+**What failed.** I started the first end-to-end benchmark on a T4 at about 25 tokens/s, so the full run would have taken roughly an hour.
+
+**Why it mattered.** Switching GPUs mid-project changes outputs slightly, because floating-point order differs and near-tied tokens can flip. Scores from two machines should not be compared.
+
+**What I did.** I stopped the run after 4 scenarios and moved the model to an A100 (about 100 tokens/s, 4× faster). The baseline was then rerun from scratch, so every comparison since has been on the same hardware.
+
+### 6. I ran the model with greedy decoding against its own guidance
+
+**What failed.** Every call used `temperature: 0`, a hard-coded default.
+
+**Why.** Qwen's documentation for qwen3 in thinking mode says not to use greedy decoding, because it degrades quality and can cause endless repetition. It recommends temperature 0.6 and top_p 0.95.
+
+**What I did.** Sampling settings are now optional per model in `config/models.yaml`, as `sampling: {temperature, top_p, seed}`; values left unset are not sent. qwen3 runs at the recommended values with a fixed seed, so repeated runs stay comparable. Nothing about sampling is hard-coded any more.
+
+**Learning.** Check the model card before picking settings; defaults that are right for one model are wrong for another.
+
+### 7. My own quote verifier was throwing away correct answers
+
+**What failed.** In the baseline, the code quote check dropped 20 of 85 drafted claims, and accuracy was only 66.5%. When I read the answers next to the gold set, one scenario (an analyst using AI tools) had drafted all three correct obligations. All three were then deleted by the verifier.
+
+**Why.** Of the 29 rejected citations:
+- 22 were real quotes the model had shortened with "...". The verifier only accepted one continuous match.
+- 1 was near-verbatim ("Broker" for "Brokers"), but `difflib.SequenceMatcher` aligned the quote against the whole chunk instead of finding the best window, so the match scattered and failed.
+- 2 were real text attributed to the wrong source label.
+
+**What I did.**
+- A quote shortened with an ellipsis is accepted when every part appears in the source, in order. The returned quote is rebuilt from the document's own text.
+- Fuzzy matching uses local alignment (`rapidfuzz.partial_ratio_alignment`).
+- A quote under the wrong label is reassigned when exactly one source contains it. An ambiguous match is not guessed.
+
+Replaying the baseline's rejected citations, 23 of 29 now pass. The 6 still rejected are genuine paraphrases, which should be rejected.
+
+**Learning.** A safety check can quietly become the biggest source of error. I only found this by reading failures by hand instead of trusting the aggregate number.
+
+### 8. Old regulation wording could be quoted as current
+
+**What failed.** The consolidated RA Regulations keep the earlier text of amended clauses in footnotes ("Prior to its substitution, clause (u) read as under: …"). That text was indexed like any other passage.
+
+**Why.** A model asked about a clause could quote the superseded wording, and the quote check would pass it, because the text really is in the PDF.
+
+**What I did first.** At ingestion, a regex cut the old wording from those footnotes and kept the "Substituted by … w.e.f. <date>" note. All 42 such passages went away.
+
+**Why I replaced it.** The regex matched one document's phrasing. It was a hand-written rule for one PDF, and the next amended document would phrase its footnotes differently. I switched to page layout: footnotes are set in a smaller font than the body text and sit in the lower part of the page. Ingestion now finds each document's body font size and drops the trailing run of smaller lines in the lower 60% of the page. Measured against the regex: old-wording markers 0 (the one remaining "read as under" is real text in the corrigendum), stray page-furniture lines 342 → 84, source recall unchanged at 91.7%. The four scenarios that touch amended clauses gave no stale citations. That sample is too small to show an accuracy change either way.
+
+### 9. A document of uncertain status had full authority
+
+**What failed.** The June 2026 SEBI chapter on trading software is a tracked-changes copy, with no issue number or effective date. It was marked in force at SEBI level, so it could override NSE circulars.
+
+**What I did.** I added an `uncertain` status to the manifest. The document can still be found and cited. The prompt is told it never prevails over an in-force circular and that an answer resting on it alone must say so. Its passages also fill source slots last.
+
+### 10. I assumed retrieval misses came from too few source slots; they did not
+
+**What I measured.** Four scenarios miss a gold page. Raising the number of sources from 18 to 24 to 30 changed nothing: recall stayed at 91.7%. Taking more results per query raised recall (6 → 10 results: 96.6%; 20 results: 98.9%), but at 2.7× the prompt size.
+
+**Why it matters.** The missing pages rank too low, so chunk quality or reranking is the lever, not more context. I'm keeping the measurement to decide between a clause-aware chunker and a reranker.
+
+### 11. The judge is the model under test
+
+**Risk.** qwen3:8b both writes and grades the answers. Since I added an in-pipeline "does the quote support the claim" check that uses the same model, a falling hallucination rate could partly be the model agreeing with itself.
+
+**What I did.** I checked the judge's key-point verdicts by hand on 6 answers. It was right on all of them: every missed point really was missing. The hallucination number stays provisional until a judge from a different model family grades it.
+
+### 12. Loosening the support check made answers worse, not better
+
+**What failed.** Adding an LLM support check (each claim against its quote) cut the hallucination rate from 28% to 8%, but accuracy fell from 66.5% to 54.9%. I assumed the check was too strict, softened its prompt to accept "the core of the claim", and re-ran the whole set.
+
+**Why.** Accuracy did not move (55.0%), hallucinations went back up to 13.6%, and one statement the scenario forbids got through. Most of the lost accuracy was the model paraphrasing inside its quotes. The code check correctly rejects those quotes, and no checker setting can bring them back.
+
+**What I did.** I reverted to the strict prompt. The gap to work on is in generation (quoting verbatim, completeness), not verification. The lesson: change one thing and measure it before assuming where the loss comes from.
+
+### 13. A token bucket does not enforce a per-minute limit
+
+**What failed.** My rate limiter's test sent 100 requests at a 60-per-minute limit and found 62 inside one 60-second window.
+
+**Why.** A token bucket starts full and refills continuously, so a burst plus the refill can reach almost twice the limit inside a single minute. A provider that counts per minute rejects that.
+
+**What I did.** I replaced it with an exact sliding window: a call waits until the total over the last 60 seconds leaves room for it. Token estimates are corrected to the real count after each call, so an over-estimate does not keep capacity booked.
+
+### 14. Reserving the estimated cost did not guarantee "never overspend"
+
+**What failed.** Under 50 parallel requests against a $3 budget, the meter ended at $3.30.
+
+**Why.** Each call reserved its cost before running, but the reservation used my estimate of input tokens. The provider reported more tokens than I estimated, because chat templates add tokens that the prompt text does not show. The reservation was not a true upper bound.
+
+**What I did.** The gateway now learns each model's hidden per-call overhead from the token counts the provider reports, and adds it to later reservations. The overhead only ever grows. An overrun counter makes any miss visible, and the test asserts it stays at zero after the first call.
+
+### 15. A 429 is not always a rate limit
+
+**What failed.** The first real call to a hosted per-token model worked. Every call after that returned HTTP 429, and my client retried them as rate limits.
+
+**Why.** The body said the account's plan credits do not cover per-token usage. It was a billing refusal, and retrying cannot fix that. I had mapped every 429 to "rate limited" without reading the body.
+
+**What I did.** I stopped and asked for billing to be enabled instead of working around it. The gateway should treat this response as non-retryable and move straight to the next model in the chain.
+
