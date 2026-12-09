@@ -28,6 +28,8 @@ class Settings:
     default_max_cost_usd: float  # used when a request gives no max_cost_usd
     per_request_cap_usd: float  # hard ceiling; a request may ask for less, never more
     total_budget_usd: float  # process-wide spend limit across all requests
+    max_retries: int  # retries per model after the first attempt, before falling back
+    retry_max_delay_s: float  # cap on one backoff wait (Retry-After is honoured up to this)
     cache_max_entries: int  # response cache size; 0 disables the cache
     cache_ttl_s: float
 
@@ -47,6 +49,8 @@ def load_settings() -> Settings:
         default_max_cost_usd=float(os.getenv("DEFAULT_MAX_COST_USD", "0.05")),
         per_request_cap_usd=float(os.getenv("PER_REQUEST_CAP_USD", "0.10")),
         total_budget_usd=float(os.getenv("TOTAL_BUDGET_USD", "inf")),
+        max_retries=int(os.getenv("MAX_RETRIES", "2")),
+        retry_max_delay_s=float(os.getenv("RETRY_MAX_DELAY_S", "30")),
         cache_max_entries=int(os.getenv("CACHE_MAX_ENTRIES", "512")),
         cache_ttl_s=float(os.getenv("CACHE_TTL_S", "86400")),
     )

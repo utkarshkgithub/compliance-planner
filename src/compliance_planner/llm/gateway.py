@@ -10,9 +10,11 @@ errors are never retried or bypassed. Models whose API key is not set are skippe
 """
 
 import asyncio
+from collections import deque
 from dataclasses import dataclass
 import os
 import random
+import time
 
 from compliance_planner.llm.budget import CostMeter, RequestBudget
 from compliance_planner.llm.client import (
@@ -38,6 +40,18 @@ class NoModelAvailable(LLMRequestError):
 
 def estimate_tokens(text: str) -> int:
     return int(len(text) / CHARS_PER_TOKEN_WORST_CASE) + 16
+
+
+@dataclass(frozen=True)
+class CallRecord:
+    """One attempt at a model call, kept for load tests and diagnostics."""
+
+    step: str
+    model_id: str
+    started: float  # monotonic seconds
+    outcome: str  # "ok" or the error class name
+    input_tokens: int = 0
+    output_tokens: int = 0
 
 
 @dataclass(frozen=True)
@@ -74,6 +88,7 @@ class Gateway:
         # counts it reports and added to later reservations (it only ever grows: stays conservative).
         self._input_overhead: dict[str, int] = {m: 0 for m in models}
         self.overruns = 0  # calls whose real cost exceeded the reservation (should stay 0)
+        self.records: deque[CallRecord] = deque(maxlen=10_000)
 
     @staticmethod
     def usable(cfg: ModelConfig) -> bool:
@@ -92,9 +107,10 @@ class Gateway:
         return min(backoff, self.policy.max_delay_s) + self._jitter() * self.policy.base_delay_s
 
     async def complete(
-        self, step: str, system: str, user: str, max_tokens: int, budget: RequestBudget
+        self, step: str, system: str, user: str, max_tokens: int, budget: RequestBudget, skip: set[str] = frozenset()
     ) -> LLMResponse:
-        chain = [cfg for cfg in self.chain(step) if self.usable(cfg)]
+        """`skip`: models the caller already found unusable for this request (e.g. invalid output)."""
+        chain = [cfg for cfg in self.chain(step) if self.usable(cfg) and cfg.id not in skip]
         if not chain:
             missing = [cfg.api_key_env for cfg in self.chain(step)]
             raise NoModelAvailable(f"step {step!r}: no usable model; set one of the env vars {missing}")
@@ -107,10 +123,13 @@ class Gateway:
                 est_in = base_in + self._input_overhead[cfg.id]
                 reservation = await self.meter.reserve(budget, cfg.cost_usd(est_in, max_tokens))  # may raise BudgetExceeded
                 tokens = None
+                started = None
                 try:
                     tokens = await limiter.acquire(est_in + max_tokens)
+                    started = time.monotonic()
                     resp = await self.client.complete(cfg, system, user, max_tokens=max_tokens)
                 except RETRYABLE as exc:
+                    self.records.append(CallRecord(step, cfg.id, started or time.monotonic(), type(exc).__name__))
                     await self.meter.settle(budget, reservation, 0.0)
                     if tokens is not None:
                         limiter.settle(tokens, 0)
@@ -120,6 +139,7 @@ class Gateway:
                         continue
                     break  # this model keeps failing: fall back to the next one
                 except LLMRequestError as exc:
+                    self.records.append(CallRecord(step, cfg.id, started or time.monotonic(), type(exc).__name__))
                     await self.meter.settle(budget, reservation, 0.0)
                     if tokens is not None:
                         limiter.settle(tokens, 0)
@@ -136,6 +156,7 @@ class Gateway:
                 await self.meter.settle(budget, reservation, resp.cost_usd, resp.input_tokens, resp.output_tokens)
                 limiter.settle(tokens, resp.input_tokens + resp.output_tokens)
                 budget.calls.append((step, cfg.id))
+                self.records.append(CallRecord(step, cfg.id, started, "ok", resp.input_tokens, resp.output_tokens))
                 return resp
         assert last is not None
         raise last

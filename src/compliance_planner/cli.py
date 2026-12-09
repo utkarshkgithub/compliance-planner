@@ -15,7 +15,7 @@ from compliance_planner.ingestion import ClauseEmbedder
 from compliance_planner.llm import LLMClient, load_models_config
 from compliance_planner.pipeline import dump_result
 from compliance_planner.precedence import load_manifest
-from compliance_planner.service import build_planner, effective_cap
+from compliance_planner.service import build_planner, effective_cap, retry_policy
 
 
 def cmd_ingest(_args: argparse.Namespace) -> None:
@@ -115,6 +115,39 @@ def cmd_cache_bench(args: argparse.Namespace) -> None:
     print(f"report: {out}")
 
 
+def cmd_load_bench(args: argparse.Namespace) -> None:
+    import dataclasses
+
+    from compliance_planner import evaluation as ev
+    from compliance_planner.llm.budget import CostMeter
+    from compliance_planner.llm.gateway import Gateway
+
+    s = load_settings()
+    models = {m.id: m for m in load_models_config(s.models_config_path)}
+    chain = [args.primary, *args.fallback]
+    if args.primary_timeout_s:  # force real timeouts on the primary to exercise fallback
+        models[args.primary] = dataclasses.replace(models[args.primary], timeout_s=args.primary_timeout_s)
+    scenarios = ev.load_scenarios(pathlib.Path(args.scenarios), set(args.ids.split(",")) if args.ids else None)
+    out = ev.run_dir(pathlib.Path("reports/eval"), args.label + "-load")
+
+    async def go() -> dict:
+        async with LLMClient() as llm:
+            gateway = Gateway(
+                models, {step: chain for step in ("decompose", "plan", "verify")}, llm, CostMeter(s.total_budget_usd), retry_policy(s)
+            )
+            planner = build_planner(s, llm, use_cache=False, gateway=gateway)
+            return await ev.evaluate_load(planner, gateway, scenarios, args.concurrency, effective_cap(s, None))
+
+    report = asyncio.run(go())
+    report["summary"]["primary_timeout_s"] = args.primary_timeout_s
+    with (out / "load_rows.jsonl").open("w", encoding="utf-8") as f:
+        for row in report["rows"]:
+            f.write(json.dumps(row) + "\n")
+    (out / "summary.json").write_text(json.dumps(report["summary"], indent=2))
+    print(json.dumps(report["summary"], indent=2))
+    print(f"report: {out}")
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     parser = argparse.ArgumentParser(prog="compliance-planner")
@@ -140,6 +173,15 @@ def main() -> None:
     cb.add_argument("--concurrency", type=int, default=25)
     cb.add_argument("--label", default="run")
     cb.set_defaults(func=cmd_cache_bench)
+    lb = sub.add_parser("load-bench", help="parallel requests through the real pipeline and gateway")
+    lb.add_argument("--scenarios", default="eval/scenarios.jsonl")
+    lb.add_argument("--ids", default=None, help="scenario ids to cycle through (default: all)")
+    lb.add_argument("--concurrency", type=int, default=25)
+    lb.add_argument("--primary", required=True, help="model id tried first for every step")
+    lb.add_argument("--fallback", nargs="*", default=[], help="fallback model ids, in order")
+    lb.add_argument("--primary-timeout-s", type=float, default=None, help="override the primary's timeout")
+    lb.add_argument("--label", default="run")
+    lb.set_defaults(func=cmd_load_bench)
     args = parser.parse_args()
     args.func(args)
 

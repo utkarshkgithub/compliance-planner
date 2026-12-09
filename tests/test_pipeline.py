@@ -161,3 +161,25 @@ def test_selected_config_sets_model_and_fallbacks_per_step_and_accepts_guide_ste
 
     with pytest.raises(ValueError, match="not in models.yaml"):
         chains_for_steps([a, b], selected={"steps": {"decompose": "a", "plan": "zzz", "verify": "a"}})
+
+
+def test_model_that_cannot_produce_json_falls_back_to_the_next_model() -> None:
+    bad = ModelConfig("bad", "openai", "http://x/v1", "", "m", 0, 0, 60, 100_000)
+    good = ModelConfig("good", "openai", "http://x/v1", "", "m", 0, 0, 60, 100_000)
+
+    class ByModel:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+            self.good_replies = ['{"queries": ["q"]}', '{"plan": [], "not_allowed": [], "open_questions": []}']
+
+        async def complete(self, cfg, system, user, max_tokens=2048):
+            self.calls.append(cfg.id)
+            text = "" if cfg.id == "bad" else self.good_replies.pop(0)
+            return LLMResponse(text, 10, 10, cfg.id, 0.0, 1)
+
+    llm = ByModel()
+    gateway = Gateway({"bad": bad, "good": good}, {s: ["bad", "good"] for s in STEPS}, llm)
+    result = asyncio.run(Planner(FakeIndex(), MANIFEST, gateway).run("An algo provider wants to get empanelled with NSE.", 1.0))
+    # decompose: bad twice (first try + repair), then good; plan: same again.
+    assert llm.calls == ["bad", "bad", "good", "bad", "bad", "good"]
+    assert [m.model for m in result.response.usage.models] == ["bad", "bad", "good", "bad", "bad", "good"]

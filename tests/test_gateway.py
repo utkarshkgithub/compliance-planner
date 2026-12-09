@@ -163,3 +163,34 @@ def test_token_estimate_is_replaced_by_actual_use() -> None:
 
     asyncio.run(go())
     assert limiter.used() == 900
+
+
+def test_calls_waiting_for_tokens_do_not_burst_past_the_request_limit() -> None:
+    """Regression from the parallel load test, replayed 200x faster: 25 requests x 3 steps x 3
+    timed-out attempts, rpm 30, tpm 200k. Taking request slots before waiting for tokens let 55
+    calls start inside one window; admitting both together keeps it at 30."""
+    import time
+
+    from compliance_planner.llm.rate_limiter import ModelLimiter
+
+    window = 60 / 200
+    limiter = ModelLimiter(30, 200_000, window_s=window)
+    starts: list[float] = []
+
+    async def attempt(estimated_tokens: int) -> None:
+        entry = await limiter.acquire(estimated_tokens)
+        starts.append(time.monotonic())
+        await asyncio.sleep(5 / 200)  # the call times out after 5 s
+        limiter.settle(entry, 0)
+
+    async def request() -> None:
+        for estimate in (1_100, 16_000, 3_500):  # decompose, plan, verify
+            for _ in range(3):
+                await attempt(estimate)
+
+    async def go():
+        await asyncio.gather(*(request() for _ in range(25)))
+
+    asyncio.run(go())
+    assert len(starts) == 225
+    assert max(len([s for s in starts if t - window < s <= t]) for t in starts) <= 30

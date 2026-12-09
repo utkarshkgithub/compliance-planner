@@ -6,7 +6,7 @@ from compliance_planner.index import Index
 from compliance_planner.ingestion import ClauseEmbedder
 from compliance_planner.llm import LLMClient, load_models_config
 from compliance_planner.llm.budget import CostMeter
-from compliance_planner.llm.gateway import Gateway
+from compliance_planner.llm.gateway import Gateway, RetryPolicy
 from compliance_planner.pipeline import Planner, chains_for_steps, load_selected
 from compliance_planner.precedence import load_manifest
 
@@ -15,17 +15,21 @@ def build_gateway(settings: Settings, llm: LLMClient, meter: CostMeter | None = 
     models = load_models_config(settings.models_config_path)
     chains = chains_for_steps(models, settings.model_id, load_selected(settings.selected_config_path))
     meter = meter or CostMeter(total_budget_usd=settings.total_budget_usd)
-    return Gateway({m.id: m for m in models}, chains, llm, meter)
+    return Gateway({m.id: m for m in models}, chains, llm, meter, retry_policy(settings))
 
 
-def build_planner(settings: Settings, llm: LLMClient, use_cache: bool = True) -> Planner:
+def retry_policy(settings: Settings) -> RetryPolicy:
+    return RetryPolicy(max_retries=settings.max_retries, max_delay_s=settings.retry_max_delay_s)
+
+
+def build_planner(settings: Settings, llm: LLMClient, use_cache: bool = True, gateway: Gateway | None = None) -> Planner:
     manifest = load_manifest(settings.manifest_path)
     embedder = ClauseEmbedder(settings.embedding_model, cache_dir=settings.fastembed_cache_path)
     if not (settings.index_dir / "meta.json").is_file():
         raise FileNotFoundError(f"no index at {settings.index_dir}; run `python -m compliance_planner.cli ingest`")
     index = Index.load(settings.index_dir, embedder, manifest)
     cache = ResponseCache(settings.cache_max_entries, settings.cache_ttl_s) if use_cache else None
-    return Planner(index, manifest, build_gateway(settings, llm), cache=cache)
+    return Planner(index, manifest, gateway or build_gateway(settings, llm), cache=cache)
 
 
 def effective_cap(settings: Settings, requested: float | None) -> float:

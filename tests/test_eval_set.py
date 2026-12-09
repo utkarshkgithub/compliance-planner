@@ -34,3 +34,10 @@ def test_gold_hit_matches_any_listed_page() -> None:
 def test_holdout_scenarios_exist_and_forbidden_statements_are_nonempty() -> None:
     assert sum("holdout" in s.tags for s in SCENARIOS) >= 4
     assert all(t.strip() for s in SCENARIOS for t in s.must_not_include)
+
+
+def test_max_in_window_counts_the_busiest_minute() -> None:
+    from compliance_planner.evaluation import max_in_window
+
+    assert max_in_window([0, 10, 59.9, 60, 61, 200]) == 4  # 10, 59.9, 60 and 61 fall within 60 s
+    assert max_in_window([]) == 0

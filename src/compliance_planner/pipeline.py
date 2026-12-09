@@ -321,19 +321,25 @@ class Planner:
         ledger: RequestBudget,
         max_tokens: int,
     ):
-        prompt = user
-        for attempt in range(2):
-            # The gateway enforces limits, retries, fallback and the cost caps (before the call).
-            resp = await self._gateway.complete(step, system, prompt, max_tokens, ledger)
-            try:
-                return shape.model_validate(extract_json_object(resp.text))
-            except (ValueError, ValidationError) as exc:
-                log.warning("%s: invalid JSON from %s (attempt %d): %s", step, resp.model_id, attempt + 1, exc)
-                prompt = (
-                    f"{user}\n\nYour previous answer was not valid JSON for the required shape "
-                    f"({str(exc)[:300]}). Return only the JSON object."
-                )
-        raise ModelOutputError(f"{step}: model {resp.model_id} did not return valid JSON")
+        # A model that answers but cannot produce the required JSON (even after one repair
+        # attempt) is treated like a failing provider: the next model in the step's chain is tried.
+        failed: list[str] = []
+        while True:
+            prompt = user
+            for attempt in range(2):
+                # The gateway enforces limits, retries, fallback and the cost caps (before the call).
+                resp = await self._gateway.complete(step, system, prompt, max_tokens, ledger, skip=set(failed))
+                try:
+                    return shape.model_validate(extract_json_object(resp.text))
+                except (ValueError, ValidationError) as exc:
+                    log.warning("%s: invalid JSON from %s (attempt %d): %s", step, resp.model_id, attempt + 1, exc)
+                    prompt = (
+                        f"{user}\n\nYour previous answer was not valid JSON for the required shape "
+                        f"({str(exc)[:300]}). Return only the JSON object."
+                    )
+            failed.append(resp.model_id)
+            if not any(m.id not in failed for m in self._gateway.chain(step)):
+                raise ModelOutputError(f"{step}: no model returned valid JSON (tried {failed})")
 
 
 STEP_ALIASES = {"understand": "decompose", "draft": "plan"}  # names used by the assignment guide

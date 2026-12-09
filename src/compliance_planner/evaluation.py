@@ -311,3 +311,80 @@ async def evaluate_cache(planner: Planner, scenarios: list[Scenario], burst: Sce
         },
         "rows": cold + warm + burst_rows,
     }
+
+
+# ---- parallel load and provider failure ------------------------------------------------------------
+def max_in_window(times: list[float], window_s: float = 60.0) -> int:
+    """Largest number of events inside any window of `window_s` seconds."""
+    times, best, lo = sorted(times), 0, 0
+    for hi, t in enumerate(times):
+        while t - times[lo] >= window_s:
+            lo += 1
+        best = max(best, hi - lo + 1)
+    return best
+
+
+async def evaluate_load(planner: Planner, gateway, scenarios: list[Scenario], concurrency: int, max_cost_usd: float) -> dict:
+    """Fire `concurrency` different requests at once through the real pipeline and gateway."""
+    import asyncio
+    import time
+
+    picked = [scenarios[i % len(scenarios)] for i in range(concurrency)]
+
+    async def one(s: Scenario) -> dict:
+        t0 = time.perf_counter()
+        try:
+            r = await planner.run(s.scenario, max_cost_usd)
+        except Exception as exc:  # noqa: BLE001 - the benchmark records every failure type
+            return {"id": s.id, "ok": False, "error": type(exc).__name__, "latency_ms": int((time.perf_counter() - t0) * 1000)}
+        u = r.response.usage
+        return {"id": s.id, "ok": True, "latency_ms": u.latency_ms, "cost_usd": u.cost_usd, "input_tokens": u.input_tokens,
+                "output_tokens": u.output_tokens, "models": [m.model for m in u.models]}
+
+    first = len(gateway.records)
+    t0 = time.perf_counter()
+    rows = await asyncio.gather(*(one(s) for s in picked))
+    wall_ms = int((time.perf_counter() - t0) * 1000)
+    records = list(gateway.records)[first:]
+
+    ok = [r for r in rows if r["ok"]]
+    per_model: dict[str, dict] = {}
+    for rec in records:
+        m = per_model.setdefault(rec.model_id, {"attempts": 0, "ok": 0, "errors": {}, "starts": []})
+        m["attempts"] += 1
+        m["starts"].append(rec.started)
+        if rec.outcome == "ok":
+            m["ok"] += 1
+        else:
+            m["errors"][rec.outcome] = m["errors"].get(rec.outcome, 0) + 1
+    limits = {mid: gateway.models[mid].requests_per_minute for mid in per_model}
+    models_summary = {
+        mid: {"attempts": m["attempts"], "ok": m["ok"], "errors": m["errors"],
+              "max_requests_in_any_60s": max_in_window(m["starts"]), "rpm_limit": limits[mid]}
+        for mid, m in per_model.items()
+    }
+    primary = {s: gateway.chains[s][0] for s in gateway.chains}
+    served_by_fallback = sum(1 for rec in records if rec.outcome == "ok" and rec.model_id != primary[rec.step])
+    lat = [r["latency_ms"] for r in ok]
+    return {
+        "summary": {
+            "concurrent_requests": concurrency,
+            "succeeded": len(ok),
+            "failed": {e: sum(1 for r in rows if r.get("error") == e) for e in {r.get("error") for r in rows if not r["ok"]}},
+            "wall_s": round(wall_ms / 1000, 1),
+            "latency_p50_s": round(_percentile(lat, 0.5) / 1000, 1) if lat else None,
+            "latency_p95_s": round(_percentile(lat, 0.95) / 1000, 1) if lat else None,
+            "chains": gateway.chains["plan"],
+            "calls_served_by_fallback": served_by_fallback,
+            "models": models_summary,
+            "rate_limits_respected": all(v["max_requests_in_any_60s"] <= v["rpm_limit"] for v in models_summary.values()),
+            # The meter's totals must equal the sum over every recorded call, including the calls of
+            # requests that later failed (they were really spent).
+            "token_totals_match": gateway.meter.input_tokens == sum(r.input_tokens for r in records)
+            and gateway.meter.output_tokens == sum(r.output_tokens for r in records),
+            "meter_input_tokens": gateway.meter.input_tokens,
+            "meter_output_tokens": gateway.meter.output_tokens,
+            "cost_overruns": gateway.overruns,
+        },
+        "rows": rows,
+    }
