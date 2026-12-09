@@ -38,6 +38,7 @@ class Scenario:
     key_points: tuple[dict, ...]
     citations: tuple[GoldCitation, ...]
     must_not_rely_on: tuple[str, ...]
+    must_not_include: tuple[str, ...]  # statements a correct answer must not make
     expect_not_allowed: bool
     expect_open_question: bool
 
@@ -58,6 +59,7 @@ def load_scenarios(path: pathlib.Path, ids: set[str] | None = None) -> list[Scen
                 key_points=tuple(r["key_points"]),
                 citations=tuple(GoldCitation(c["document"], tuple(c["pages"])) for c in r["citations"]),
                 must_not_rely_on=tuple(r.get("must_not_rely_on", [])),
+                must_not_include=tuple(r.get("must_not_include", [])),
                 expect_not_allowed=r["expect_not_allowed"],
                 expect_open_question=r["expect_open_question"],
             )
@@ -118,8 +120,8 @@ def evaluate_retrieval(planner: Planner, scenarios: list[Scenario], queries: dic
 
 
 # ---- end to end ---------------------------------------------------------------------------------
-JUDGE_COVERAGE_SYSTEM = """You grade an answer from a compliance assistant against expected key points.
-For each numbered key point, decide whether the answer states it: the same meaning is enough, the
+JUDGE_COVERAGE_SYSTEM = """You grade an answer from a compliance assistant against numbered statements.
+For each numbered statement, decide whether the answer states it: the same meaning is enough, the
 wording may differ; a vague, partial or contradicting statement does not count.
 Return only JSON: {"results": [{"id": 1, "covered": true}, ...]}"""
 
@@ -169,11 +171,14 @@ async def evaluate_end_to_end(
         result: PlanResult = await planner.run(s.scenario, max_cost_usd)
         r = result.response
 
-        # key points (judge)
-        kp_text = "\n".join(f"{i}. {k['point']}" for i, k in enumerate(s.key_points, start=1))
-        covered, judge_cost = await _judge(
-            llm, judge, JUDGE_COVERAGE_SYSTEM, f"ANSWER:\n{_render_answer(r)}\n\nKEY POINTS:\n{kp_text}", len(s.key_points), "covered"
+        # key points and forbidden statements (judge, one call): statements 1..k are the key
+        # points, k+1.. the statements a correct answer must not make.
+        statements = [k["point"] for k in s.key_points] + list(s.must_not_include)
+        st_text = "\n".join(f"{i}. {t}" for i, t in enumerate(statements, start=1))
+        verdicts, judge_cost = await _judge(
+            llm, judge, JUDGE_COVERAGE_SYSTEM, f"ANSWER:\n{_render_answer(r)}\n\nSTATEMENTS:\n{st_text}", len(statements), "covered"
         )
+        covered, violated = verdicts[: len(s.key_points)], verdicts[len(s.key_points) :]
 
         # support of every surviving claim (judge)
         claims = [(p.step, p.citations) for p in r.plan] + [(f"{n.what} (not allowed)", n.citations) for n in r.not_allowed]
@@ -187,6 +192,7 @@ async def evaluate_end_to_end(
             judge_cost += cost2
 
         dropped_claims = sum(1 for d in result.dropped if d["kind"] in {"plan_step", "not_allowed"})
+        moved_claims = sum(1 for d in result.dropped if d["kind"] == "moved_to_open_questions")
         cited = {(c.document, c.page) for p in r.plan for c in p.citations} | {
             (c.document, c.page) for n in r.not_allowed for c in n.citations
         }
@@ -196,10 +202,15 @@ async def evaluate_end_to_end(
             "id": s.id,
             "tags": list(s.tags),
             "key_point_coverage": sum(covered) / len(covered),
+            # accuracy: covered key points, minus one for every forbidden statement the answer makes
+            "accuracy": max(0.0, (sum(covered) - sum(violated)) / len(covered)),
             "key_points_missed": [k["point"] for k, ok in zip(s.key_points, covered) if not ok],
+            "forbidden_stated": [t for t, bad in zip(s.must_not_include, violated) if bad],
             "citation_recall": sum(hits) / len(hits) if hits else None,
-            "draft_claims": len(claims) + dropped_claims,
+            "draft_claims": len(claims) + dropped_claims + moved_claims,
             "dropped_claims": dropped_claims,
+            "moved_claims": moved_claims,
+            "label_repairs": sum(1 for d in result.dropped if d["kind"] == "label_repaired"),
             "final_claims": len(claims),
             "unsupported_final_claims": sum(1 for ok in supported if not ok),
             "not_allowed_detected": bool(r.not_allowed) if s.expect_not_allowed else None,
@@ -220,15 +231,34 @@ async def evaluate_end_to_end(
     draft = sum(r["draft_claims"] for r in rows)
     final = sum(r["final_claims"] for r in rows)
     lat = [r["latency_ms"] / 1000 for r in rows]
+    accuracy = statistics.mean(r["accuracy"] for r in rows)
+    halluc = sum(r["unsupported_final_claims"] for r in rows) / final if final else 0.0
+    tuned = [r for r in rows if "holdout" not in r["tags"]]
+    held = [r for r in rows if "holdout" in r["tags"]]
     summary = {
         "scenarios": len(rows),
-        "accuracy_pct": _pct([r["key_point_coverage"] for r in rows]),
-        "hallucination_rate_pct": round(100 * sum(r["unsupported_final_claims"] for r in rows) / final, 1) if final else None,
+        # quality = accuracy x (1 - hallucination rate): one number for comparing runs / model choices
+        "quality": round(accuracy * (1 - halluc), 3),
+        "accuracy_pct": _pct([r["accuracy"] for r in rows]),
+        "accuracy_tuning_set_pct": _pct([r["accuracy"] for r in tuned]),
+        "accuracy_holdout_pct": _pct([r["accuracy"] for r in held]),
+        "key_point_coverage_pct": _pct([r["key_point_coverage"] for r in rows]),
+        "forbidden_statements_made": sum(len(r["forbidden_stated"]) for r in rows),
+        "hallucination_rate_pct": round(100 * halluc, 1) if final else None,
         "pre_verification_unsupported_pct": round(
-            100 * (sum(r["dropped_claims"] for r in rows) + sum(r["unsupported_final_claims"] for r in rows)) / draft, 1
+            100
+            * (
+                sum(r["dropped_claims"] for r in rows)
+                + sum(r["moved_claims"] for r in rows)
+                + sum(r["unsupported_final_claims"] for r in rows)
+            )
+            / draft,
+            1,
         )
         if draft
         else None,
+        "claims_moved_to_open_questions": sum(r["moved_claims"] for r in rows),
+        "label_repairs": sum(r["label_repairs"] for r in rows),
         "citation_recall_pct": _pct([r["citation_recall"] for r in rows if r["citation_recall"] is not None]),
         "not_allowed_detection_pct": _pct([r["not_allowed_detected"] for r in rows if r["not_allowed_detected"] is not None]),
         "open_question_detection_pct": _pct([r["open_question_detected"] for r in rows if r["open_question_detected"] is not None]),
@@ -247,3 +277,37 @@ def run_dir(root: pathlib.Path, label: str) -> pathlib.Path:
     d = root / f"{stamp}-{label}"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+# ---- response cache --------------------------------------------------------------------------------
+async def evaluate_cache(planner: Planner, scenarios: list[Scenario], burst: Scenario, concurrency: int, max_cost_usd: float) -> dict:
+    """Real pipeline runs: cold pass, warm pass (repeats), and a burst of identical concurrent requests."""
+    import asyncio
+    import time
+
+    def row(s: Scenario, r: PlanResult) -> dict:
+        u = r.response.usage
+        return {"id": s.id, "cached": r.cached, "cost_usd": u.cost_usd, "model_calls": len(u.models), "latency_ms": u.latency_ms}
+
+    cold = [row(s, await planner.run(s.scenario, max_cost_usd)) for s in scenarios]
+    warm = [row(s, await planner.run(s.scenario, max_cost_usd)) for s in scenarios]
+
+    started = time.perf_counter()
+    results = await asyncio.gather(*(planner.run(burst.scenario, max_cost_usd) for _ in range(concurrency)))
+    wall_ms = int((time.perf_counter() - started) * 1000)
+    burst_rows = [row(burst, r) for r in results]
+
+    def total(rows: list[dict], key: str) -> float:
+        return round(sum(r[key] for r in rows), 6)
+
+    return {
+        "summary": {
+            "cold": {"requests": len(cold), "cost_usd": total(cold, "cost_usd"), "model_calls": total(cold, "model_calls"),
+                     "latency_p50_ms": _percentile([r["latency_ms"] for r in cold], 0.5)},
+            "warm": {"requests": len(warm), "hits": sum(r["cached"] for r in warm), "cost_usd": total(warm, "cost_usd"),
+                     "model_calls": total(warm, "model_calls"), "latency_p50_ms": _percentile([r["latency_ms"] for r in warm], 0.5)},
+            "burst": {"concurrent_identical_requests": concurrency, "pipeline_runs": sum(not r["cached"] for r in burst_rows),
+                      "model_calls": total(burst_rows, "model_calls"), "cost_usd": total(burst_rows, "cost_usd"), "wall_ms": wall_ms},
+        },
+        "rows": cold + warm + burst_rows,
+    }

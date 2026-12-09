@@ -29,3 +29,8 @@ def test_gold_citations_point_at_in_force_documents() -> None:
 def test_gold_hit_matches_any_listed_page() -> None:
     gold = (GoldCitation("a.pdf", (2, 3)), GoldCitation("b.pdf", (9,)))
     assert _gold_hits(gold, {("a.pdf", 3)}) == [True, False]
+
+
+def test_holdout_scenarios_exist_and_forbidden_statements_are_nonempty() -> None:
+    assert sum("holdout" in s.tags for s in SCENARIOS) >= 4
+    assert all(t.strip() for s in SCENARIOS for t in s.must_not_include)
