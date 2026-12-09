@@ -28,3 +28,26 @@ def test_invented_quote_is_rejected() -> None:
 
 def test_too_short_quote_is_rejected() -> None:
     assert match_quote("broker", SOURCE) is None
+
+
+def test_ellipsis_shortened_quote_is_accepted_and_rebuilt_from_source() -> None:
+    span = match_quote("Algos developed by tech-savvy retail investors... shall also be registered with the Exchange...", SOURCE)
+    assert span == "Algos developed by tech-savvy retail investors … shall also be registered with the Exchange"
+
+
+def test_ellipsis_parts_must_all_exist_and_be_in_order() -> None:
+    assert match_quote("shall also be registered … net worth of Rs 50 crore", SOURCE) is None
+    assert match_quote("only if they cross the specified … Algos developed by tech-savvy", SOURCE) is None
+
+
+def test_near_verbatim_quote_inside_a_long_chunk() -> None:
+    long_src = ("Unrelated preamble about the exchange and brokers. " * 20) + (
+        "1. Brokers may also create and offer various algorithms to their clients. Each algorithm created by\n"
+        "the broker will be registered with the exchange, and an exchange-specific algorithm ID will be\nobtained."
+    )
+    quote = (
+        "Broker may also create and offer various algorithms to their clients. Each algorithm created by the "
+        "broker will be registered with the exchange, and an exchange-specific algorithm ID will be obtained."
+    )
+    span = match_quote(quote, long_src)
+    assert span is not None and "exchange-specific algorithm ID" in span and "preamble" not in span
