@@ -117,3 +117,29 @@ models:
     [m] = load_models_config(path)
     assert m.base_url == "https://h/v1"
     assert m.headers_env == {"X-Gateway-Key": "GATEWAY_KEY"}
+
+
+def test_sampling_comes_from_config_and_unset_values_are_not_sent() -> None:
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "x"}}], "usage": {}})
+
+    _run(handler, _cfg("openai", temperature=0.6, top_p=0.95, seed=42))
+    _run(handler, _cfg("openai"))
+    assert (sent[0]["temperature"], sent[0]["top_p"], sent[0]["seed"]) == (0.6, 0.95, 42)
+    assert not {"temperature", "top_p", "seed"} & sent[1].keys()
+
+
+def test_load_models_config_reads_sampling(tmp_path) -> None:
+    path = tmp_path / "models.yaml"
+    path.write_text(
+        "models:\n  - {id: a, api: anthropic, base_url: u, api_key_env: K, model: m,\n"
+        "     sampling: {temperature: 0.6, seed: 7}}\n"
+    )
+    (cfg,) = load_models_config(path)
+    assert (cfg.temperature, cfg.top_p, cfg.seed) == (0.6, None, 7)
+    assert cfg.sampling() == {"temperature": 0.6}  # seed is not an Anthropic parameter

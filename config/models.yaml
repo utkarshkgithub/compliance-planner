@@ -1,6 +1,7 @@
 # Any OpenAI-compatible (Chat Completions) or Anthropic Messages model can be listed here.
 # base_url includes the version prefix (…/v1). API keys come from the env var named in api_key_env.
 # Optional: headers_env {Header-Name: ENV_VAR} adds extra request headers read from env vars.
+# Optional: sampling {temperature, top_p, seed}; unset values are not sent (provider default applies).
 # The first model is used for every pipeline step unless MODEL_ID is set.
 models:
   - id: qwen3-8b-local
@@ -11,6 +12,7 @@ models:
     price_per_million_tokens: {input: 0.0, output: 0.0}
     limits: {requests_per_minute: 30, tokens_per_minute: 200000}
     timeout_s: 300
+    sampling: {temperature: 0.6, top_p: 0.95, seed: 42}   # optional; Qwen3 thinking-mode recommendation
 
 # Hosted examples (uncomment and set keys to use):
 #  - id: small-fast

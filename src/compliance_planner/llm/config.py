@@ -19,6 +19,16 @@ class ModelConfig:
     timeout_s: float = 120.0
     # Optional extra headers whose values come from env vars, e.g. {"X-Gateway-Key": "GATEWAY_KEY"}.
     headers_env: dict[str, str] = field(default_factory=dict)
+    # Optional sampling settings; None means "not sent", so the provider/model default applies.
+    temperature: float | None = None
+    top_p: float | None = None
+    seed: int | None = None  # OpenAI-compatible only; makes sampled runs repeatable where supported
+
+    def sampling(self) -> dict[str, float | int]:
+        params = {"temperature": self.temperature, "top_p": self.top_p}
+        if self.api == "openai":
+            params["seed"] = self.seed
+        return {k: v for k, v in params.items() if v is not None}
 
     def api_key(self) -> str:
         return os.getenv(self.api_key_env, "") if self.api_key_env else ""
@@ -39,6 +49,7 @@ def load_models_config(path: str | pathlib.Path) -> list[ModelConfig]:
             raise ValueError(f"model {entry['id']!r}: api must be 'openai' or 'anthropic', got {api!r}")
         prices = entry.get("price_per_million_tokens", {})
         limits = entry.get("limits", {})
+        sampling = entry.get("sampling") or {}
         models.append(
             ModelConfig(
                 id=str(entry["id"]),
@@ -52,6 +63,13 @@ def load_models_config(path: str | pathlib.Path) -> list[ModelConfig]:
                 tokens_per_minute=int(limits.get("tokens_per_minute", 100000)),
                 timeout_s=float(entry.get("timeout_s", 120.0)),
                 headers_env={str(k): str(v) for k, v in (entry.get("headers_env") or {}).items()},
+                temperature=_opt(sampling.get("temperature"), float),
+                top_p=_opt(sampling.get("top_p"), float),
+                seed=_opt(sampling.get("seed"), int),
             )
         )
     return models
+
+
+def _opt(value: object, cast: type) -> float | int | None:
+    return None if value is None else cast(value)

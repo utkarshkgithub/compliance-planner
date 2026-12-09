@@ -20,7 +20,9 @@ class LLMTimeout(LLMError):
 
 
 class LLMRateLimited(LLMError):
-    pass
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after  # seconds, from the provider's Retry-After header
 
 
 class LLMProviderError(LLMError):
@@ -58,6 +60,14 @@ def extract_json_object(raw_text: str) -> dict | list:
         raise
 
 
+def _retry_after(resp: httpx.Response) -> float | None:
+    value = resp.headers.get("retry-after")
+    try:
+        return max(0.0, float(value)) if value is not None else None
+    except ValueError:
+        return None  # HTTP-date form: fall back to our own backoff
+
+
 class LLMClient:
     """One shared async HTTP client for both OpenAI-compatible and Anthropic Messages APIs."""
 
@@ -80,12 +90,11 @@ class LLMClient:
         system_prompt: str,
         user_prompt: str,
         max_tokens: int = 2048,
-        temperature: float = 0.0,
     ) -> LLMResponse:
         if cfg.api == "openai":
-            url, headers, payload = self._openai_request(cfg, system_prompt, user_prompt, max_tokens, temperature)
+            url, headers, payload = self._openai_request(cfg, system_prompt, user_prompt, max_tokens)
         elif cfg.api == "anthropic":
-            url, headers, payload = self._anthropic_request(cfg, system_prompt, user_prompt, max_tokens, temperature)
+            url, headers, payload = self._anthropic_request(cfg, system_prompt, user_prompt, max_tokens)
         else:
             raise LLMRequestError(f"Unsupported api type: {cfg.api}")
         headers.update(cfg.extra_headers())
@@ -100,7 +109,7 @@ class LLMClient:
         latency_ms = int((time.perf_counter() - started) * 1000)
 
         if resp.status_code == 429:
-            raise LLMRateLimited(f"{cfg.id}: rate limited by provider")
+            raise LLMRateLimited(f"{cfg.id}: rate limited by provider", _retry_after(resp))
         if resp.status_code >= 500:
             raise LLMProviderError(f"{cfg.id}: provider error {resp.status_code}: {resp.text[:300]}")
         if resp.status_code >= 400:
@@ -130,7 +139,7 @@ class LLMClient:
 
     @staticmethod
     def _openai_request(
-        cfg: ModelConfig, system_prompt: str, user_prompt: str, max_tokens: int, temperature: float
+        cfg: ModelConfig, system_prompt: str, user_prompt: str, max_tokens: int
     ) -> tuple[str, dict[str, str], dict]:
         headers = {"Content-Type": "application/json"}
         if key := cfg.api_key():
@@ -142,13 +151,13 @@ class LLMClient:
                 {"role": "user", "content": user_prompt},
             ],
             "max_tokens": max_tokens,
-            "temperature": temperature,
+            **cfg.sampling(),
         }
         return f"{cfg.base_url}/chat/completions", headers, payload
 
     @staticmethod
     def _anthropic_request(
-        cfg: ModelConfig, system_prompt: str, user_prompt: str, max_tokens: int, temperature: float
+        cfg: ModelConfig, system_prompt: str, user_prompt: str, max_tokens: int
     ) -> tuple[str, dict[str, str], dict]:
         headers = {
             "Content-Type": "application/json",
@@ -160,6 +169,6 @@ class LLMClient:
             "system": system_prompt,
             "messages": [{"role": "user", "content": user_prompt}],
             "max_tokens": max_tokens,
-            "temperature": temperature,
+            **cfg.sampling(),
         }
         return f"{cfg.base_url}/messages", headers, payload
