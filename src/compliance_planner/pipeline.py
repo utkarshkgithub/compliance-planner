@@ -116,9 +116,8 @@ class Planner:
         started = time.perf_counter()
         ledger = _Ledger(cap_usd=max_cost_usd)
 
-        decomposition = await self._call_json("decompose", DECOMPOSE_SYSTEM, f"Scenario:\n{scenario}", Decomposition, ledger, 1024)
-        queries = [scenario, *decomposition.queries]
-        sources = await asyncio.to_thread(self._retrieve, queries)  # CPU work off the event loop
+        queries = await self.decompose(scenario, ledger)
+        sources = await asyncio.to_thread(self.retrieve, queries)  # CPU work off the event loop
 
         user = (
             f"Today's date: {self._manifest.as_of}\n\nScenario:\n{scenario}\n\n"
@@ -137,7 +136,15 @@ class Planner:
         return PlanResult(response=response, sources=sources, dropped=dropped)
 
     # ---- steps ---------------------------------------------------------------------------------
-    def _retrieve(self, queries: list[str]) -> list[Chunk]:
+    async def decompose(self, scenario: str, ledger: "_Ledger | None" = None) -> list[str]:
+        """Scenario -> search queries (the scenario itself is always the first query)."""
+        ledger = ledger or _Ledger(cap_usd=float("inf"))
+        decomposition = await self._call_json(
+            "decompose", DECOMPOSE_SYSTEM, f"Scenario:\n{scenario}", Decomposition, ledger, 1024
+        )
+        return [scenario, *decomposition.queries]
+
+    def retrieve(self, queries: list[str]) -> list[Chunk]:
         picked: dict[str, Chunk] = {}
         for q in queries:
             for c in self._index.search(q, self._allowed_docs, k=PER_QUERY_K):

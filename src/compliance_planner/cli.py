@@ -5,12 +5,14 @@ import asyncio
 from collections import Counter
 import json
 import logging
+import os
+import pathlib
 import time
 
 from compliance_planner.config import load_settings
 from compliance_planner.index import build_index
 from compliance_planner.ingestion import ClauseEmbedder
-from compliance_planner.llm import LLMClient
+from compliance_planner.llm import LLMClient, load_models_config
 from compliance_planner.pipeline import dump_result
 from compliance_planner.precedence import load_manifest
 from compliance_planner.service import build_planner
@@ -48,6 +50,48 @@ def cmd_ask(args: argparse.Namespace) -> None:
         print(json.dumps(result.dropped, indent=2, ensure_ascii=False))
 
 
+def cmd_eval(args: argparse.Namespace) -> None:
+    from compliance_planner import evaluation as ev
+
+    s = load_settings()
+    manifest = load_manifest(s.manifest_path)
+    scenarios = ev.load_scenarios(pathlib.Path(args.scenarios), set(args.ids.split(",")) if args.ids else None)
+    out = ev.run_dir(pathlib.Path("reports/eval"), args.label + ("-retrieval" if args.retrieval_only else ""))
+
+    async def go() -> dict:
+        async with LLMClient() as llm:
+            planner = build_planner(s, llm)
+            queries = await ev.queries_for(planner, scenarios, pathlib.Path("data/eval/queries.json"))
+            report = {"label": args.label, "retrieval": ev.evaluate_retrieval(planner, scenarios, queries)}
+            if not args.retrieval_only:
+                models = {m.id: m for m in load_models_config(s.models_config_path)}
+                judge_id = os.getenv("JUDGE_MODEL_ID") or s.model_id or next(iter(models))
+                done = 0
+
+                def progress(row: dict) -> None:
+                    nonlocal done
+                    done += 1
+                    print(f"  [{done}/{len(scenarios)}] {row['id']} coverage={row['key_point_coverage']:.2f} "
+                          f"latency={row['latency_ms'] / 1000:.0f}s", flush=True)
+
+                report["end_to_end"] = await ev.evaluate_end_to_end(
+                    planner, llm, models[judge_id], manifest, scenarios, s.default_max_cost_usd, on_row=progress
+                )
+                report["judge_model"] = judge_id
+            return report
+
+    report = asyncio.run(go())
+    for stage in ("retrieval", "end_to_end"):
+        if stage in report:
+            with (out / f"{stage}_rows.jsonl").open("w", encoding="utf-8") as f:
+                for row in report[stage]["rows"]:
+                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    summary = {k: (v["summary"] if isinstance(v, dict) and "summary" in v else v) for k, v in report.items()}
+    (out / "summary.json").write_text(json.dumps(summary, indent=2))
+    print(json.dumps(summary, indent=2))
+    print(f"report: {out}")
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     parser = argparse.ArgumentParser(prog="compliance-planner")
@@ -60,6 +104,12 @@ def main() -> None:
     ask.add_argument("--max-cost-usd", type=float, default=None)
     ask.add_argument("--show-sources", action="store_true")
     ask.set_defaults(func=cmd_ask)
+    ev = sub.add_parser("eval", help="benchmark against eval/scenarios.jsonl")
+    ev.add_argument("--scenarios", default="eval/scenarios.jsonl")
+    ev.add_argument("--ids", help="comma-separated scenario ids, e.g. s01,s03")
+    ev.add_argument("--label", default="run", help="name for the report directory")
+    ev.add_argument("--retrieval-only", action="store_true", help="only score retrieval (no answer generation)")
+    ev.set_defaults(func=cmd_eval)
     args = parser.parse_args()
     args.func(args)
 
