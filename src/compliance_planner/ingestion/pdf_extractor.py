@@ -4,7 +4,7 @@ import pymupdf
 
 from compliance_planner.ingestion.ocr import extract_low_text_page_ocr, extract_patch_ocr_items
 from compliance_planner.ingestion.redlines import is_char_struck, strikethrough_rects
-from compliance_planner.models.corpus import PageExtraction
+from compliance_planner.ingestion.types import PageExtraction
 
 _TOC_DOT_RE = re.compile(r"(?:\.{4,}|…{2,})\s*\d+\s*$")
 _MULTI_SPACE_RE = re.compile(r" {2,}")

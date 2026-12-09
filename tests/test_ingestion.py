@@ -1,16 +1,8 @@
 import pathlib
 
-from compliance_planner.ingestion import (
-    discover_documents,
-    extract_circular_refs,
-    extract_document_meta,
-    extract_docx_pages,
-    extract_pdf_pages,
-    infer_authority_graph,
-    segment_page_clauses,
-)
+from compliance_planner.ingestion import extract_docx_pages, extract_pdf_pages, segment_page_clauses
 
-DOCS_DIR = pathlib.Path("documents")
+DOCS_DIR = pathlib.Path(__file__).resolve().parents[1] / "documents"
 
 
 def test_pdf_03_ocr_patch_recovery() -> None:
@@ -44,50 +36,6 @@ def test_docx_pagination_and_segmentation() -> None:
         extract_pdf_pages(DOCS_DIR / "08_NSE_2025-09-19_Corrigendum.pdf")[0],
     )
     assert clauses
-    circular_index = {"SEBI/HO/MIRSD/MIRSD-POD/P/CIR/2025/0000013": "01_SEBI_2025-02-04_Retail-Algo-Framework"}
-    refs = extract_circular_refs(clauses[0].text, "08_NSE_2025-09-19_Corrigendum", circular_index)
-    assert any(doc.startswith("01_") for doc, _ in refs)
+    assert all(c.page == 1 for c in clauses)
+    assert [c.clause_id for c in clauses] == [f"08_NSE_2025-09-19_Corrigendum:p1:c{i}" for i in range(len(clauses))]
 
-
-def test_dynamic_metadata_and_authority_inference() -> None:
-    targets = [
-        DOCS_DIR / "06_NSE_2025-07-22_Annexure-2_Empanelment-Criteria.docx",
-        DOCS_DIR / "08_NSE_2025-09-19_Corrigendum.pdf",
-        DOCS_DIR / "09_NSE_2025-11-03_Retail-Algo-FAQ.pdf",
-        DOCS_DIR / "10_NSE_2025-04-29_Trading-Software-Circular.pdf",
-        DOCS_DIR / "11_NSE_2026-04-30_Trading-Software-Circular.pdf",
-        DOCS_DIR / "13_SEBI_RA-Regulations_as-of-2025-11-25.pdf",
-        DOCS_DIR / "14_SEBI_RA-Regulations_as-of-2026-10-10.pdf",
-        DOCS_DIR / "15_SEBI_2026-02-06_RA-Master-Circular.pdf",
-    ]
-    assert len(discover_documents(DOCS_DIR)) == 16
-    metas = []
-    pages_by_doc = {}
-    for p in targets:
-        pages = extract_pdf_pages(p) if p.suffix == ".pdf" else extract_docx_pages(p)
-        meta = extract_document_meta(p, pages)
-        metas.append(meta)
-        pages_by_doc[meta.doc_id] = pages
-
-    updated, edges, _ = infer_authority_graph(metas, pages_by_doc)
-    by_id = {m.doc_id: m for m in updated}
-    assert by_id["10_NSE_2025-04-29_Trading-Software-Circular"].status == "superseded"
-    assert by_id["13_SEBI_RA-Regulations_as-of-2025-11-25"].status == "superseded"
-    assert by_id["09_NSE_2025-11-03_Retail-Algo-FAQ"].status == "subordinate"
-    assert by_id["06_NSE_2025-07-22_Annexure-2_Empanelment-Criteria"].issuer == "NSE"
-    assert any(
-        e.src_doc.startswith("11_") and e.dst_doc.startswith("10_") and e.edge_type == "SUPERSEDES"
-        for e in edges
-    )
-    assert any(
-        e.src_doc.startswith("14_") and e.dst_doc.startswith("13_") and e.edge_type == "SUPERSEDES"
-        for e in edges
-    )
-    assert any(
-        e.src_doc.startswith("08_") and e.dst_doc.startswith("06_") and e.edge_type == "AMENDS_IN_PART"
-        for e in edges
-    )
-    assert any(
-        e.src_doc.startswith("14_") and e.dst_doc.startswith("15_") and e.edge_type == "AMENDS_IN_PART"
-        for e in edges
-    )

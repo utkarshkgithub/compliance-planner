@@ -2,7 +2,7 @@ import pathlib
 import re
 import docx
 
-from compliance_planner.models.corpus import PageExtraction
+from compliance_planner.ingestion.types import PageExtraction
 
 _MULTI_SPACE_RE = re.compile(r" {2,}")
 _PAGE_BREAK_TYPE_ATTR = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}type"

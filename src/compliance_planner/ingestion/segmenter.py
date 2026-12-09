@@ -1,10 +1,7 @@
-import hashlib
 import json
-import pathlib
 import re
 
-from compliance_planner.ingestion.metadata_extractor import find_circular_identifiers
-from compliance_planner.models.corpus import ClauseNode, PageExtraction
+from compliance_planner.ingestion.types import ClauseNode, PageExtraction
 
 _SECTION_RE = re.compile(
     r"^(?:"
@@ -17,29 +14,6 @@ _SECTION_RE = re.compile(
     r")\b",
     re.IGNORECASE,
 )
-
-
-def file_sha256(path: pathlib.Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as f:
-        while chunk := f.read(65536):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def extract_circular_refs(
-    text: str,
-    self_doc_id: str,
-    circular_index: dict[str, str],
-) -> list[tuple[str, str]]:
-    refs: list[tuple[str, str]] = []
-    seen: set[tuple[str, str]] = set()
-    for key in find_circular_identifiers(text):
-        target_doc = circular_index.get(key)
-        if target_doc and target_doc != self_doc_id and (target_doc, key) not in seen:
-            seen.add((target_doc, key))
-            refs.append((target_doc, key))
-    return refs
 
 
 def _format_table_markdown(table: list[list[str]]) -> str:

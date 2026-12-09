@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import re
+import shutil
 import subprocess
 import tempfile
 import pymupdf
@@ -8,6 +9,9 @@ _MULTI_SPACE_RE = re.compile(r" {2,}")
 
 
 def run_tesseract(png_bytes: bytes, psm: int) -> str:
+    """OCR a PNG; returns "" if tesseract is not installed (image-only text is then skipped)."""
+    if shutil.which("tesseract") is None:
+        return ""
     with tempfile.NamedTemporaryFile(suffix=".png") as tf:
         tf.write(png_bytes)
         tf.flush()

@@ -1,0 +1,80 @@
+"""Public API shapes (assignment §4.4) and the internal shape the model must return."""
+
+from pydantic import BaseModel, Field
+
+
+# ---- public API -------------------------------------------------------------------------------
+class PlanRequest(BaseModel):
+    scenario: str = Field(min_length=10, max_length=4000)
+    max_cost_usd: float | None = Field(default=None, ge=0)
+
+
+class Citation(BaseModel):
+    document: str
+    page: int
+    quote: str
+
+
+class PlanStep(BaseModel):
+    step: str
+    why: str
+    citations: list[Citation]
+
+
+class NotAllowed(BaseModel):
+    what: str
+    alternative: str
+    citations: list[Citation]
+
+
+class OpenQuestion(BaseModel):
+    question: str
+    why_unclear: str
+
+
+class ModelUse(BaseModel):
+    step: str
+    model: str
+
+
+class Usage(BaseModel):
+    cost_usd: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    latency_ms: int = 0
+    models: list[ModelUse] = []
+
+
+class PlanResponse(BaseModel):
+    plan: list[PlanStep]
+    not_allowed: list[NotAllowed]
+    open_questions: list[OpenQuestion]
+    usage: Usage
+
+
+# ---- what the model returns (cites source labels, not documents/pages) -------------------------
+class DraftCitation(BaseModel):
+    source: str  # e.g. "S3"
+    quote: str
+
+
+class DraftStep(BaseModel):
+    step: str
+    why: str
+    citations: list[DraftCitation] = []
+
+
+class DraftNotAllowed(BaseModel):
+    what: str
+    alternative: str
+    citations: list[DraftCitation] = []
+
+
+class DraftPlan(BaseModel):
+    plan: list[DraftStep] = []
+    not_allowed: list[DraftNotAllowed] = []
+    open_questions: list[OpenQuestion] = []
+
+
+class Decomposition(BaseModel):
+    queries: list[str] = Field(min_length=1, max_length=8)

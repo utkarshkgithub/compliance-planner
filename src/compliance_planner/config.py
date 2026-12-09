@@ -4,6 +4,7 @@ import pathlib
 
 
 def _load_dotenv(path: pathlib.Path = pathlib.Path(".env")) -> None:
+    """Minimal .env loader; real environment variables take precedence."""
     if not path.is_file():
         return
     for raw_line in path.read_text(encoding="utf-8").splitlines():
@@ -17,22 +18,25 @@ def _load_dotenv(path: pathlib.Path = pathlib.Path(".env")) -> None:
 @dataclass(frozen=True)
 class Settings:
     documents_dir: pathlib.Path
-    neo4j_uri: str
-    neo4j_user: str
-    neo4j_password: str
+    manifest_path: pathlib.Path
+    index_dir: pathlib.Path
     models_config_path: pathlib.Path
+    model_id: str | None  # which configured model to use; default: first in models.yaml
     embedding_model: str
-    fastembed_cache_path: str | None
+    fastembed_cache_path: str
+    default_max_cost_usd: float
 
 
 def load_settings() -> Settings:
     _load_dotenv()
+    docs = pathlib.Path(os.getenv("DOCUMENTS_DIR", "documents"))
     return Settings(
-        documents_dir=pathlib.Path(os.getenv("DOCUMENTS_DIR", "documents")),
-        neo4j_uri=os.getenv("NEO4J_URI", "bolt://localhost:7687"),
-        neo4j_user=os.getenv("NEO4J_USER", "neo4j"),
-        neo4j_password=os.getenv("NEO4J_PASSWORD", "compliance_dev"),
+        documents_dir=docs,
+        manifest_path=pathlib.Path(os.getenv("MANIFEST_PATH", str(docs / "manifest.yaml"))),
+        index_dir=pathlib.Path(os.getenv("INDEX_DIR", "data/index")),
         models_config_path=pathlib.Path(os.getenv("MODELS_CONFIG", "config/models.yaml")),
+        model_id=os.getenv("MODEL_ID") or None,
         embedding_model=os.getenv("EMBEDDING_MODEL", "BAAI/bge-base-en-v1.5"),
-        fastembed_cache_path=os.getenv("FASTEMBED_CACHE_PATH") or None,
+        fastembed_cache_path=os.getenv("FASTEMBED_CACHE_PATH", "data/fastembed"),
+        default_max_cost_usd=float(os.getenv("DEFAULT_MAX_COST_USD", "0.05")),
     )

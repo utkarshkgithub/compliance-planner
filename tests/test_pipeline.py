@@ -1,0 +1,96 @@
+import asyncio
+import json
+import pathlib
+
+import numpy as np
+
+from compliance_planner.index import Chunk
+from compliance_planner.llm import LLMResponse, ModelConfig
+from compliance_planner.pipeline import Planner
+from compliance_planner.precedence import load_manifest
+
+MANIFEST = load_manifest(pathlib.Path(__file__).resolve().parents[1] / "documents" / "manifest.yaml")
+CORRIGENDUM = "08_NSE_2025-09-19_Corrigendum.pdf"
+CRITERIA = "06_NSE_2025-07-22_Annexure-2_Empanelment-Criteria.docx"
+OLD_REGS = "13_SEBI_RA-Regulations_as-of-2025-11-25.pdf"
+
+C_CRITERIA = Chunk("06:p1:c0", CRITERIA, 1, "p1", "Criteria related to ISO certification (New) - 27001:2022, CMM certification")
+C_CORR = Chunk("08:p2:c0", CORRIGENDUM, 2, "4.1", "the empanelment will be a provisional empanelment subject to completion of the ISO certification within 3 months")
+C_OLD = Chunk("13:p5:c0", OLD_REGS, 5, "p5", "old regulation text that must never be shown")
+
+
+class FakeIndex:
+    def __init__(self) -> None:
+        self.allowed_seen: set[str] = set()
+
+    def search(self, query, allowed_docs, k=8, pool=50):
+        self.allowed_seen = allowed_docs
+        return [c for c in (C_CRITERIA, C_OLD) if c.doc in allowed_docs]
+
+    def embed_query(self, query):
+        return np.zeros(3, dtype=np.float32)
+
+    def nearest_in_doc(self, doc, query_vec, k=2):
+        return [C_CORR] if doc == CORRIGENDUM else []
+
+
+class FakeLLM:
+    def __init__(self, replies: list[str]) -> None:
+        self.replies = replies
+        self.prompts: list[str] = []
+
+    async def complete(self, cfg, system, user, max_tokens=2048, temperature=0.0):
+        self.prompts.append(user)
+        return LLMResponse(self.replies.pop(0), 100, 50, cfg.id, cfg.cost_usd(100, 50), 5)
+
+
+CFG = ModelConfig("fake", "openai", "http://x/v1", "", "m", 1.0, 2.0, 60, 1000)
+
+
+def _plan(replies: list[str]):
+    llm = FakeLLM(replies)
+    index = FakeIndex()
+    planner = Planner(index, MANIFEST, llm, {"decompose": CFG, "plan": CFG})  # type: ignore[arg-type]
+    return asyncio.run(planner.run("An algo provider wants to get empanelled with NSE.", 1.0)), llm, index
+
+
+def test_end_to_end_with_verification_and_precedence() -> None:
+    draft = {
+        "plan": [
+            {
+                "step": "Get ISO 27001 within 3 months of provisional empanelment",
+                "why": "08 corrigendum revised the criteria in 06",
+                "citations": [{"source": "S2", "quote": "provisional empanelment subject to completion of the ISO certification"}],
+            },
+            {
+                "step": "Invented step",
+                "why": "no support",
+                "citations": [{"source": "S1", "quote": "net worth of fifty crore rupees is required"}],
+            },
+        ],
+        "not_allowed": [],
+        "open_questions": [{"question": "Fee?", "why_unclear": "not stated"}],
+    }
+    result, llm, index = _plan(['{"queries": ["algo provider empanelment criteria"]}', json.dumps(draft)])
+    r = result.response
+
+    # superseded document never reaches retrieval or the prompt
+    assert OLD_REGS not in index.allowed_seen
+    assert "old regulation text" not in llm.prompts[1]
+    # amending document pulled in next to the amended one, with a precedence note
+    assert "[S2] 08_NSE_2025-09-19_Corrigendum.pdf, page 2" in llm.prompts[1]
+    assert "amended by 08_NSE_2025-09-19_Corrigendum.pdf" in llm.prompts[1]
+
+    # system resolves document/page; invented claim is dropped
+    assert [s.step for s in r.plan] == ["Get ISO 27001 within 3 months of provisional empanelment"]
+    assert r.plan[0].citations[0].document == CORRIGENDUM and r.plan[0].citations[0].page == 2
+    assert any(d.get("step") == "Invented step" for d in result.dropped)
+    assert r.usage.input_tokens == 200 and r.usage.cost_usd > 0
+    assert [m.step for m in r.usage.models] == ["decompose", "plan"]
+
+
+def test_invalid_json_gets_one_repair_attempt() -> None:
+    result, llm, _ = _plan(['{"queries": ["q"]}', "not json", '{"plan": [], "not_allowed": [], "open_questions": []}'])
+    assert len(llm.prompts) == 3
+    assert "not valid JSON" in llm.prompts[2]
+    assert result.response.plan == []
