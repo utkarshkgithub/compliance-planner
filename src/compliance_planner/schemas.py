@@ -1,12 +1,20 @@
 """Public API shapes (assignment §4.4) and the internal shape the model must return."""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # ---- public API -------------------------------------------------------------------------------
 class PlanRequest(BaseModel):
     scenario: str = Field(min_length=10, max_length=4000)
-    max_cost_usd: float | None = Field(default=None, ge=0)
+    max_cost_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+    @field_validator("scenario")
+    @classmethod
+    def _strip_non_empty(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 10:
+            raise ValueError("scenario must contain at least 10 non-whitespace characters")
+        return cleaned
 
 
 class Citation(BaseModel):

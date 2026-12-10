@@ -165,16 +165,20 @@ class Planner:
         queries = await self.decompose(scenario, ledger)
         sources = await asyncio.to_thread(self.retrieve, queries)  # CPU work off the event loop
 
-        user = (
-            f"Today's date: {self._manifest.as_of}\n\nScenario:\n{scenario}\n\n"
-            f"SOURCES:\n{self._format_sources(sources)}"
-        )
-        draft = await self._call_json("plan", PLAN_SYSTEM, user, DraftPlan, ledger, 6144)
+        if not sources:
+            response = PlanResponse(plan=[], not_allowed=[], open_questions=[NO_SUPPORTED_PLAN], usage=Usage())
+            dropped: list[dict] = []
+        else:
+            user = (
+                f"Today's date: {self._manifest.as_of}\n\nScenario:\n{scenario}\n\n"
+                f"SOURCES:\n{self._format_sources(sources)}"
+            )
+            draft = await self._call_json("plan", PLAN_SYSTEM, user, DraftPlan, ledger, 6144)
 
-        response, dropped = self._verify(draft, sources)
-        await self._check_support(response, dropped, ledger)
-        if not response.plan and not response.not_allowed:
-            response.open_questions.append(NO_SUPPORTED_PLAN)
+            response, dropped = self._verify(draft, sources)
+            await self._check_support(response, dropped, ledger)
+            if not response.plan and not response.not_allowed:
+                response.open_questions.append(NO_SUPPORTED_PLAN)
         response.usage = Usage(
             cost_usd=round(ledger.spent_usd, 6),
             input_tokens=ledger.input_tokens,
@@ -200,9 +204,11 @@ class Planner:
                 picked.setdefault(c.id, c)
 
         # For every source from an amended document, pull the closest passage of each amending
-        # document so the model sees both sides of the change.
+        # document (if in force as of `manifest.as_of`) so the model sees both sides of the change.
         for c in list(picked.values()):
             for a in self._manifest.docs[c.doc].amended_by:
+                if a.by not in self._allowed_docs:
+                    continue
                 qv = self._index.embed_query(c.text[:1000])
                 for extra in self._index.nearest_in_doc(a.by, qv, k=1):
                     picked.setdefault(extra.id, extra)
@@ -383,7 +389,13 @@ def load_selected(path: pathlib.Path) -> dict | None:
         return None
     import yaml
 
-    return yaml.safe_load(path.read_text(encoding="utf-8")) or None
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ValueError(f"invalid YAML in selected config {path}: {exc}") from exc
+    if data is not None and not isinstance(data, dict):
+        raise ValueError(f"selected config {path} must be a mapping, got {type(data).__name__}")
+    return data or None
 
 
 def dump_result(result: PlanResult) -> str:

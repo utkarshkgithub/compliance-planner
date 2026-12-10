@@ -54,7 +54,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
     from compliance_planner import evaluation as ev
 
     s = load_settings()
-    manifest = load_manifest(s.manifest_path)
+    manifest = load_manifest(s.manifest_path, as_of_date=s.as_of_date)
     scenarios = ev.load_scenarios(pathlib.Path(args.scenarios), set(args.ids.split(",")) if args.ids else None)
     if args.resume:
         out = pathlib.Path(args.resume)

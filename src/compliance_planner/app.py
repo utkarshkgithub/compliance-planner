@@ -1,9 +1,13 @@
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 import logging
+import time
+import uuid
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from compliance_planner.config import load_settings
 from compliance_planner.llm import (
@@ -14,16 +18,33 @@ from compliance_planner.llm import (
     LLMResponseError,
     LLMTimeout,
 )
+from compliance_planner.llm.gateway import NoModelAvailable
 from compliance_planner.pipeline import BudgetExceeded, ModelOutputError
 from compliance_planner.schemas import PlanRequest, PlanResponse
-from compliance_planner.llm.gateway import NoModelAvailable
 from compliance_planner.service import build_planner, effective_cap
 
 log = logging.getLogger(__name__)
+request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
+
+_prev_factory = logging.getLogRecordFactory()
+if not getattr(_prev_factory, "_with_request_id", False):
+
+    def _record_factory(*args, **kwargs):
+        record = _prev_factory(*args, **kwargs)
+        record.request_id = request_id_var.get()
+        return record
+
+    _record_factory._with_request_id = True  # type: ignore[attr-defined]
+    logging.setLogRecordFactory(_record_factory)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if not logging.getLogger().handlers:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s [%(request_id)s] %(name)s: %(message)s",
+        )
     settings = load_settings()
     async with LLMClient() as llm:
         app.state.settings = settings
@@ -50,9 +71,36 @@ def _error(status: int, kind: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"error": {"type": kind, "message": message}})
 
 
+@app.middleware("http")
+async def _request_id_middleware(request: Request, call_next) -> Response:
+    req_id = (request.headers.get("x-request-id") or "").strip()[:128] or uuid.uuid4().hex
+    token = request_id_var.set(req_id)
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = req_id
+        log.info(
+            "%s %s status=%d latency_ms=%d request_id=%s",
+            request.method,
+            request.url.path,
+            response.status_code,
+            int((time.perf_counter() - started) * 1000),
+            req_id,
+        )
+        return response
+    finally:
+        request_id_var.reset(token)
+
+
 @app.exception_handler(RequestValidationError)
 async def _validation_error(_req: Request, exc: RequestValidationError) -> JSONResponse:
     return _error(422, "invalid_request", str(exc.errors()))
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_error(_req: Request, exc: StarletteHTTPException) -> JSONResponse:
+    kind = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "http_error")
+    return _error(exc.status_code, kind, str(exc.detail))
 
 
 @app.exception_handler(Exception)
@@ -60,7 +108,7 @@ async def _any_error(_req: Request, exc: Exception) -> JSONResponse:
     for cls, status, kind in _ERRORS:
         if isinstance(exc, cls):
             return _error(status, kind, str(exc))
-    log.exception("unhandled error")
+    log.exception("unhandled error request_id=%s", request_id_var.get())
     return _error(500, "internal_error", "internal server error")
 
 
@@ -75,5 +123,5 @@ async def plan(req: PlanRequest, request: Request, response: Response) -> PlanRe
     result = await request.app.state.planner.run(req.scenario, cap)
     response.headers["X-Cache"] = "hit" if result.cached else "miss"
     if result.dropped:
-        log.info("verification removed %d item(s): %s", len(result.dropped), result.dropped)
+        log.info("verification removed %d item(s) request_id=%s: %s", len(result.dropped), request_id_var.get(), result.dropped)
     return result.response

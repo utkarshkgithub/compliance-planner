@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+import datetime as dt
+import math
 import os
 import pathlib
 
@@ -13,6 +15,42 @@ def _load_dotenv(path: pathlib.Path = pathlib.Path(".env")) -> None:
             continue
         key, val = line.split("=", 1)
         os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
+
+
+def _env_float(name: str, default: str, *, min_val: float = 0.0, positive: bool = False, allow_inf: bool = False) -> float:
+    raw = os.getenv(name, default)
+    try:
+        val = float(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a number, got {raw!r}") from exc
+    if math.isnan(val) or (not allow_inf and math.isinf(val)):
+        raise ValueError(f"{name} must be a finite number, got {raw!r}")
+    if positive and val <= 0:
+        raise ValueError(f"{name} must be > 0, got {val}")
+    if not positive and val < min_val:
+        raise ValueError(f"{name} must be >= {min_val}, got {val}")
+    return val
+
+
+def _env_int(name: str, default: str, *, min_val: int = 0) -> int:
+    raw = os.getenv(name, default)
+    try:
+        val = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer, got {raw!r}") from exc
+    if val < min_val:
+        raise ValueError(f"{name} must be >= {min_val}, got {val}")
+    return val
+
+
+def _env_date(name: str) -> str | None:
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return None
+    try:
+        return dt.date.fromisoformat(raw).isoformat()
+    except ValueError as exc:
+        raise ValueError(f"{name} must be YYYY-MM-DD, got {raw!r}") from exc
 
 
 @dataclass(frozen=True)
@@ -34,6 +72,7 @@ class Settings:
     request_timeout_s: float  # a request that cannot get a model slot within this fails with 429
     cache_max_entries: int  # response cache size; 0 disables the cache
     cache_ttl_s: float
+    as_of_date: str | None = None  # optional ISO date override (YYYY-MM-DD) for document precedence
 
 
 def load_settings() -> Settings:
@@ -48,13 +87,14 @@ def load_settings() -> Settings:
         selected_config_path=pathlib.Path(os.getenv("SELECTED_CONFIG", "config/selected.yaml")),
         embedding_model=os.getenv("EMBEDDING_MODEL", "BAAI/bge-base-en-v1.5"),
         fastembed_cache_path=os.getenv("FASTEMBED_CACHE_PATH", "data/fastembed"),
-        default_max_cost_usd=float(os.getenv("DEFAULT_MAX_COST_USD", "0.05")),
-        per_request_cap_usd=float(os.getenv("PER_REQUEST_CAP_USD", "0.10")),
-        total_budget_usd=float(os.getenv("TOTAL_BUDGET_USD", "inf")),
-        max_retries=int(os.getenv("MAX_RETRIES", "2")),
-        retry_max_delay_s=float(os.getenv("RETRY_MAX_DELAY_S", "30")),
-        rate_limit_max_wait_s=float(os.getenv("RATE_LIMIT_MAX_WAIT_S", "5")),
-        request_timeout_s=float(os.getenv("REQUEST_TIMEOUT_S", "300")),
-        cache_max_entries=int(os.getenv("CACHE_MAX_ENTRIES", "512")),
-        cache_ttl_s=float(os.getenv("CACHE_TTL_S", "86400")),
+        default_max_cost_usd=_env_float("DEFAULT_MAX_COST_USD", "0.05"),
+        per_request_cap_usd=_env_float("PER_REQUEST_CAP_USD", "0.10"),
+        total_budget_usd=_env_float("TOTAL_BUDGET_USD", "inf", allow_inf=True),
+        max_retries=_env_int("MAX_RETRIES", "2"),
+        retry_max_delay_s=_env_float("RETRY_MAX_DELAY_S", "30"),
+        rate_limit_max_wait_s=_env_float("RATE_LIMIT_MAX_WAIT_S", "5"),
+        request_timeout_s=_env_float("REQUEST_TIMEOUT_S", "300", positive=True),
+        cache_max_entries=_env_int("CACHE_MAX_ENTRIES", "512"),
+        cache_ttl_s=_env_float("CACHE_TTL_S", "86400"),
+        as_of_date=_env_date("AS_OF_DATE"),
     )

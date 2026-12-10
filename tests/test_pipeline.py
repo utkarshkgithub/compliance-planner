@@ -183,3 +183,21 @@ def test_model_that_cannot_produce_json_falls_back_to_the_next_model() -> None:
     # decompose: bad twice (first try + repair), then good; plan: same again.
     assert llm.calls == ["bad", "bad", "good", "bad", "bad", "good"]
     assert [m.model for m in result.response.usage.models] == ["bad", "bad", "good", "bad", "bad", "good"]
+
+
+def test_empty_sources_skips_plan_call_and_as_of_date_hides_future_amendments() -> None:
+    past_manifest = load_manifest(pathlib.Path(__file__).resolve().parents[1] / "documents" / "manifest.yaml", as_of_date="2025-08-01")
+    assert Planner(FakeIndex(), past_manifest, _gateway(FakeLLM([]))).config_fingerprint != Planner(  # type: ignore[arg-type]
+        FakeIndex(), MANIFEST, _gateway(FakeLLM([]))
+    ).config_fingerprint
+
+    class EmptyIndex(FakeIndex):
+        def search(self, query, allowed_docs, k=8, pool=50):
+            self.allowed_seen = allowed_docs
+            return []
+
+    llm = FakeLLM(['{"queries": ["q"]}'])
+    res = asyncio.run(Planner(EmptyIndex(), past_manifest, _gateway(llm)).run("Some future rule question.", 1.0))  # type: ignore[arg-type]
+    assert len(llm.prompts) == 1  # decompose only; plan skipped when zero sources retrieved
+    assert res.response.open_questions[0].question.startswith("Can a compliant plan")
+    assert CORRIGENDUM not in EmptyIndex().search("q", {d for d in past_manifest.docs if past_manifest.in_force(d)})

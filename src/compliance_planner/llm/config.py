@@ -44,34 +44,58 @@ class ModelConfig:
 
 
 def load_models_config(path: str | pathlib.Path) -> list[ModelConfig]:
-    raw = yaml.safe_load(pathlib.Path(path).read_text(encoding="utf-8")) or {}
+    p = pathlib.Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(f"models config not found at {p}; check MODELS_CONFIG")
+    try:
+        raw = yaml.safe_load(p.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ValueError(f"invalid YAML in models config {p}: {exc}") from exc
+    if not isinstance(raw, dict) or not isinstance(raw.get("models"), list) or not raw["models"]:
+        raise ValueError(f"models config {p} must define a non-empty 'models' list")
+
     models: list[ModelConfig] = []
-    for entry in raw.get("models", []):
+    seen_ids: set[str] = set()
+    for idx, entry in enumerate(raw["models"]):
+        if not isinstance(entry, dict):
+            raise ValueError(f"models config {p}: entry {idx} must be a mapping")
+        for req in ("id", "api", "base_url", "model"):
+            if not entry.get(req):
+                raise ValueError(f"models config {p}: entry {idx} ({entry.get('id', '?')}) missing required field {req!r}")
+        mid = str(entry["id"])
+        if mid in seen_ids:
+            raise ValueError(f"models config {p}: duplicate model id {mid!r}")
+        seen_ids.add(mid)
         api = str(entry["api"]).lower()
         if api not in {"openai", "anthropic"}:
-            raise ValueError(f"model {entry['id']!r}: api must be 'openai' or 'anthropic', got {api!r}")
-        prices = entry.get("price_per_million_tokens", {})
-        limits = entry.get("limits", {})
+            raise ValueError(f"model {mid!r}: api must be 'openai' or 'anthropic', got {api!r}")
+        prices = entry.get("price_per_million_tokens") or {}
+        limits = entry.get("limits") or {}
         sampling = entry.get("sampling") or {}
-        models.append(
-            ModelConfig(
-                id=str(entry["id"]),
-                api=api,
-                base_url=str(entry["base_url"]).rstrip("/"),
-                api_key_env=str(entry.get("api_key_env", "")),
-                model=str(entry["model"]),
-                price_input_per_m=float(prices.get("input", 0.0)),
-                price_output_per_m=float(prices.get("output", 0.0)),
-                requests_per_minute=int(limits.get("requests_per_minute", 60)),
-                tokens_per_minute=int(limits.get("tokens_per_minute", 100000)),
-                timeout_s=float(entry.get("timeout_s", 120.0)),
-                headers_env={str(k): str(v) for k, v in (entry.get("headers_env") or {}).items()},
-                temperature=_opt(sampling.get("temperature"), float),
-                top_p=_opt(sampling.get("top_p"), float),
-                seed=_opt(sampling.get("seed"), int),
-                extra_body=dict(entry.get("extra_body") or {}),
-            )
+        cfg = ModelConfig(
+            id=mid,
+            api=api,
+            base_url=str(entry["base_url"]).rstrip("/"),
+            api_key_env=str(entry.get("api_key_env", "")),
+            model=str(entry["model"]),
+            price_input_per_m=float(prices.get("input", 0.0)),
+            price_output_per_m=float(prices.get("output", 0.0)),
+            requests_per_minute=int(limits.get("requests_per_minute", 60)),
+            tokens_per_minute=int(limits.get("tokens_per_minute", 100000)),
+            timeout_s=float(entry.get("timeout_s", 120.0)),
+            headers_env={str(k): str(v) for k, v in (entry.get("headers_env") or {}).items()},
+            temperature=_opt(sampling.get("temperature"), float),
+            top_p=_opt(sampling.get("top_p"), float),
+            seed=_opt(sampling.get("seed"), int),
+            extra_body=dict(entry.get("extra_body") or {}),
         )
+        if cfg.price_input_per_m < 0 or cfg.price_output_per_m < 0:
+            raise ValueError(f"model {mid!r}: prices must be >= 0")
+        if cfg.requests_per_minute <= 0 or cfg.tokens_per_minute <= 0:
+            raise ValueError(f"model {mid!r}: rate limits must be > 0")
+        if cfg.timeout_s <= 0:
+            raise ValueError(f"model {mid!r}: timeout_s must be > 0")
+        models.append(cfg)
     return models
 
 

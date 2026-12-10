@@ -45,3 +45,20 @@ def test_tracked_changes_document_is_citable_but_flagged_uncertain(manifest) -> 
     assert manifest.in_force(doc) and manifest.uncertain(doc)
     assert "STATUS UNCERTAIN" in manifest.annotation(doc)
     assert not manifest.uncertain("11_NSE_2026-04-30_Trading-Software-Circular.pdf")
+
+
+def test_as_of_date_filters_future_docs_and_restores_prior_versions() -> None:
+    past = load_manifest(DOCS / "manifest.yaml", as_of_date="2025-08-01")
+    assert past.as_of == "2025-08-01"
+    # 2025 NNF circular is in force before the 2026 replacement existed
+    assert past.in_force("10_NSE_2025-04-29_Trading-Software-Circular.pdf")
+    assert not past.in_force("11_NSE_2026-04-30_Trading-Software-Circular.pdf")
+    # 2026 amendment to 03_NSE does not show up before its effective date
+    assert "12_NSE_2026-11-20_Static-IP-Undertaking.pdf" not in past.annotation("03_NSE_2025-05-05_Implementation-Standards.pdf")
+
+
+def test_bad_manifest_and_as_of_date_give_clear_errors(tmp_path) -> None:
+    with pytest.raises(FileNotFoundError, match="MANIFEST_PATH"):
+        load_manifest(tmp_path / "missing.yaml")
+    with pytest.raises(ValueError, match="invalid as_of date"):
+        load_manifest(DOCS / "manifest.yaml", as_of_date="bad-date")

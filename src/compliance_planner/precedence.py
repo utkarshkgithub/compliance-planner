@@ -37,8 +37,13 @@ class Manifest:
         return file in self.docs
 
     def in_force(self, file: str) -> bool:
-        """Not superseded: may be retrieved and cited (an 'uncertain' document included)."""
-        return self.docs[file].status in {"in_force", "uncertain"}
+        """Not yet superseded as of `self.as_of` and already issued by `self.as_of`."""
+        d = self.docs[file]
+        if d.date > self.as_of or d.status not in {"in_force", "uncertain", "superseded"}:
+            return False
+        if d.status == "superseded":
+            return bool(d.superseded_by and self.docs[d.superseded_by].date > self.as_of)
+        return True
 
     def uncertain(self, file: str) -> bool:
         return self.docs[file].status == "uncertain"
@@ -48,9 +53,11 @@ class Manifest:
         d = self.docs[file]
         parts = [f"{d.issuer} {d.kind.replace('_', ' ')} dated {d.date}"]
         for a in d.amended_by:
-            parts.append(f"amended by {a.by} ({a.scope}); the amending document prevails on conflict")
-        if d.subordinate_to:
-            parts.append(f"lower authority than {', '.join(d.subordinate_to)}")
+            if self.docs[a.by].date <= self.as_of:
+                parts.append(f"amended by {a.by} ({a.scope}); the amending document prevails on conflict")
+        for sub in d.subordinate_to:
+            if self.docs[sub].date <= self.as_of:
+                parts.append(f"lower authority than {sub}")
         if d.status == "uncertain":
             parts.append(
                 "STATUS UNCERTAIN: never prevails over an in-force circular or regulation; if a point "
@@ -61,9 +68,21 @@ class Manifest:
         return "; ".join(parts)
 
 
-def load_manifest(path: str | pathlib.Path) -> Manifest:
-    raw = yaml.safe_load(pathlib.Path(path).read_text(encoding="utf-8"))
-    as_of = raw["as_of"]
+def load_manifest(path: str | pathlib.Path, as_of_date: str | None = None) -> Manifest:
+    p = pathlib.Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(f"manifest not found at {p}; check MANIFEST_PATH / DOCUMENTS_DIR")
+    try:
+        raw = yaml.safe_load(p.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ValueError(f"invalid YAML in manifest {p}: {exc}") from exc
+    if not isinstance(raw, dict) or "as_of" not in raw or not isinstance(raw.get("documents"), list):
+        raise ValueError(f"manifest {p} must define 'as_of' and a 'documents' list")
+    as_of = as_of_date or (raw["as_of"].isoformat() if isinstance(raw["as_of"], dt.date) else str(raw["as_of"]))
+    try:
+        dt.date.fromisoformat(as_of)
+    except ValueError as exc:
+        raise ValueError(f"manifest {p}: invalid as_of date {as_of!r} (expected YYYY-MM-DD)") from exc
     docs: dict[str, DocInfo] = {}
     for e in raw["documents"]:
         status = e.get("status", "in_force")
@@ -92,4 +111,4 @@ def load_manifest(path: str | pathlib.Path) -> Manifest:
                 raise ValueError(f"{d.file}: references unknown document {ref}")
         if (d.status == "superseded") != bool(d.superseded_by):
             raise ValueError(f"{d.file}: status 'superseded' and superseded_by must go together")
-    return Manifest(as_of=as_of.isoformat() if isinstance(as_of, dt.date) else str(as_of), docs=docs)
+    return Manifest(as_of=as_of, docs=docs)

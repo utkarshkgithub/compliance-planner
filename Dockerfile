@@ -1,20 +1,26 @@
-FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim
+FROM python:3.13-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr && rm -rf /var/lib/apt/lists/*
 
-ENV UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy \
-    FASTEMBED_CACHE_PATH=/app/.fastembed_cache
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    FASTEMBED_CACHE_PATH=/app/.fastembed_cache \
+    DOCUMENTS_DIR=/app/documents \
+    INDEX_DIR=/app/data/index \
+    MODELS_CONFIG=/app/config/models.yaml
 
 WORKDIR /app
-COPY pyproject.toml uv.lock README.md .python-version ./
-RUN uv sync --frozen --no-dev --no-install-project
-RUN uv run python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='BAAI/bge-base-en-v1.5', cache_dir='/app/.fastembed_cache')"
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+RUN python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='BAAI/bge-base-en-v1.5', cache_dir='/app/.fastembed_cache')"
 
+COPY pyproject.toml README.md ./
 COPY src ./src
+RUN pip install --no-cache-dir --no-deps .
+
 COPY config ./config
 COPY documents ./documents
-RUN uv sync --frozen --no-dev
+RUN python -m compliance_planner.cli ingest
 
 EXPOSE 8000
-CMD ["uv", "run", "--no-sync", "uvicorn", "compliance_planner.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+CMD ["uvicorn", "compliance_planner.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

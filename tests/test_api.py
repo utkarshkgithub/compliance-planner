@@ -57,3 +57,53 @@ def test_request_cannot_raise_its_cap_above_the_configured_ceiling() -> None:
     planner = StubPlanner()
     _client(planner).post("/v1/plan", json={"scenario": "A broker wants to offer APIs.", "max_cost_usd": 5.0})
     assert planner.caps == [0.10]
+
+
+def test_request_id_in_responses_errors_and_logs(caplog) -> None:
+    import logging
+
+    client = _client(StubPlanner())
+    with caplog.at_level(logging.INFO, logger="compliance_planner.app"):
+        r1 = client.get("/health")
+        assert len(r1.headers["X-Request-ID"]) == 32
+        r2 = client.post(
+            "/v1/plan",
+            headers={"X-Request-ID": "req-custom-42"},
+            json={"scenario": "A broker wants to offer APIs."},
+        )
+        assert r2.headers["X-Request-ID"] == "req-custom-42"
+        r3 = client.post("/v1/plan", headers={"X-Request-ID": "req-bad-422"}, json={"scenario": "          "})
+        assert (r3.status_code, r3.json()["error"]["type"]) == (422, "invalid_request")
+        assert r3.headers["X-Request-ID"] == "req-bad-422"
+        r4 = client.get("/missing", headers={"X-Request-ID": "req-404"})
+        assert (r4.status_code, r4.json()["error"]["type"]) == (404, "not_found")
+        assert r4.headers["X-Request-ID"] == "req-404"
+
+    assert any("req-custom-42" in rec.message and rec.request_id == "req-custom-42" for rec in caplog.records)
+
+
+def test_whitespace_scenario_and_non_finite_cost_rejected() -> None:
+    client = _client(StubPlanner())
+    r = client.post("/v1/plan", json={"scenario": "          "})
+    assert (r.status_code, r.json()["error"]["type"]) == (422, "invalid_request")
+    r_inf = client.post("/v1/plan", content='{"scenario": "A broker wants to offer APIs.", "max_cost_usd": Infinity}')
+    assert (r_inf.status_code, r_inf.json()["error"]["type"]) == (422, "invalid_request")
+
+
+def test_bad_env_config_gives_clear_errors(monkeypatch) -> None:
+    import pytest
+    from compliance_planner.config import load_settings
+
+    monkeypatch.setenv("DEFAULT_MAX_COST_USD", "not-a-float")
+    with pytest.raises(ValueError, match="DEFAULT_MAX_COST_USD"):
+        load_settings()
+
+    monkeypatch.setenv("DEFAULT_MAX_COST_USD", "0.05")
+    monkeypatch.setenv("MAX_RETRIES", "-1")
+    with pytest.raises(ValueError, match="MAX_RETRIES"):
+        load_settings()
+
+    monkeypatch.setenv("MAX_RETRIES", "2")
+    monkeypatch.setenv("AS_OF_DATE", "2026/12/09")
+    with pytest.raises(ValueError, match="AS_OF_DATE"):
+        load_settings()

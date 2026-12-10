@@ -163,3 +163,27 @@ def test_extra_body_from_config_is_sent_as_is() -> None:
 
     _run(handler, _cfg("openai", extra_body={"chat_template_kwargs": {"enable_thinking": False}}))
     assert sent[0]["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+def test_bad_models_config_gives_clear_errors(tmp_path) -> None:
+    with pytest.raises(FileNotFoundError, match="MODELS_CONFIG"):
+        load_models_config(tmp_path / "missing.yaml")
+
+    bad = tmp_path / "models.yaml"
+    bad.write_text("models:\n  - {id: a, api: openai, model: m}\n")
+    with pytest.raises(ValueError, match="base_url"):
+        load_models_config(bad)
+
+    dup = tmp_path / "dup.yaml"
+    dup.write_text(
+        "models:\n"
+        "  - {id: a, api: openai, base_url: http://x/v1, model: m}\n"
+        "  - {id: a, api: openai, base_url: http://y/v1, model: m}\n"
+    )
+    with pytest.raises(ValueError, match="duplicate model id 'a'"):
+        load_models_config(dup)
+
+    bad_limit = tmp_path / "limit.yaml"
+    bad_limit.write_text("models:\n  - {id: a, api: openai, base_url: http://x/v1, model: m, limits: {requests_per_minute: 0}}\n")
+    with pytest.raises(ValueError, match="rate limits must be > 0"):
+        load_models_config(bad_limit)

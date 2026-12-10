@@ -27,7 +27,7 @@ def retry_policy(settings: Settings) -> RetryPolicy:
 
 
 def build_planner(settings: Settings, llm: LLMClient, use_cache: bool = True, gateway: Gateway | None = None) -> Planner:
-    manifest = load_manifest(settings.manifest_path)
+    manifest = load_manifest(settings.manifest_path, as_of_date=settings.as_of_date)
     embedder = ClauseEmbedder(settings.embedding_model, cache_dir=settings.fastembed_cache_path)
     if not (settings.index_dir / "meta.json").is_file():
         raise FileNotFoundError(f"no index at {settings.index_dir}; run `python -m compliance_planner.cli ingest`")

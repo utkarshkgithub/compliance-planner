@@ -57,7 +57,9 @@ def write_index(out_dir: pathlib.Path, chunks: list[Chunk], vectors: np.ndarray,
     vectors = np.asarray(vectors, dtype=np.float32)
     if vectors.shape[0] != len(chunks):
         raise ValueError(f"{len(chunks)} chunks but {vectors.shape[0]} vectors")
-    vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+    if len(chunks):
+        norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+        vectors = np.divide(vectors, norms, out=np.zeros_like(vectors), where=norms > 0)
     out_dir.mkdir(parents=True, exist_ok=True)
     with (out_dir / "chunks.jsonl").open("w", encoding="utf-8") as f:
         for c in chunks:
@@ -110,7 +112,8 @@ class Index:
 
     def embed_query(self, query: str) -> np.ndarray:
         v = np.asarray(self._embedder.embed_query(query), dtype=np.float32)
-        return v / np.linalg.norm(v)
+        norm = float(np.linalg.norm(v))
+        return v / norm if norm > 0 else v
 
     def search(self, query: str, allowed_docs: set[str], k: int = 8, pool: int = 50) -> list[Chunk]:
         """Hybrid search restricted to allowed_docs; BM25 and vector rankings fused with RRF."""
