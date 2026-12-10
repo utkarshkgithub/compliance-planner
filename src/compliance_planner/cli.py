@@ -7,10 +7,11 @@ import json
 import logging
 import os
 import pathlib
+import sys
 import time
 
 from compliance_planner.config import load_settings
-from compliance_planner.index import build_index
+from compliance_planner.index import Index, build_index
 from compliance_planner.ingestion import ClauseEmbedder
 from compliance_planner.llm import LLMClient, load_models_config
 from compliance_planner.pipeline import dump_result
@@ -164,6 +165,80 @@ def cmd_load_bench(args: argparse.Namespace) -> None:
     print(f"report: {out}")
 
 
+def cmd_optimize(args: argparse.Namespace) -> None:
+    from compliance_planner import evaluation as ev
+    from compliance_planner.optimize import optimize_models, write_optimize_csv, write_selected_yaml
+
+    s = load_settings()
+    manifest = load_manifest(s.manifest_path, as_of_date=s.as_of_date)
+    if not (s.index_dir / "meta.json").is_file():
+        raise FileNotFoundError(f"no index at {s.index_dir}; run `python -m compliance_planner.cli ingest`")
+    embedder = ClauseEmbedder(s.embedding_model, cache_dir=s.fastembed_cache_path)
+    index = Index.load(s.index_dir, embedder, manifest)
+    scenarios = ev.load_scenarios(pathlib.Path(args.eval), set(args.ids.split(",")) if args.ids else None)
+
+    models = load_models_config(s.models_config_path)
+    by_id = {m.id: m for m in models}
+    judge_id = args.judge or os.getenv("JUDGE_MODEL_ID") or s.model_id or models[0].id
+    if judge_id not in by_id:
+        raise ValueError(f"judge model {judge_id!r} not found in {s.models_config_path}")
+    exclude = {x.strip() for x in args.exclude.split(",") if x.strip()} if args.exclude else set()
+
+    def on_trial(trial) -> None:
+        status = "PASS" if trial.passed else "FAIL"
+        print(
+            f"  [{trial.stage:5s}] {status} understand={trial.steps['decompose']} draft={trial.steps['plan']} "
+            f"verify={trial.steps['verify']} quality={trial.quality:.3f} "
+            f"cost/ans=${trial.cost_per_answer_usd:.4f} p50={trial.p50_ms}ms "
+            f"(spent=${trial.search_cost_usd:.4f}, n={trial.scenarios_run})",
+            flush=True,
+        )
+
+    async def go():
+        async with LLMClient() as llm:
+            return await optimize_models(
+                models=models,
+                judge=by_id[judge_id],
+                scenarios=scenarios,
+                min_quality=args.min_quality,
+                budget_usd=args.budget_usd,
+                index=index,
+                manifest=manifest,
+                llm=llm,
+                policy=retry_policy(s),
+                request_timeout_s=s.request_timeout_s,
+                sample_size=args.sample_size,
+                concurrency=args.concurrency,
+                exclude_ids=exclude,
+                on_trial=on_trial,
+            )
+
+    outcome = asyncio.run(go())
+    selected_path = pathlib.Path(args.selected_out) if args.selected_out else s.selected_config_path
+    report_path = pathlib.Path(args.report_out)
+    write_selected_yaml(selected_path, outcome, args.min_quality)
+    write_optimize_csv(report_path, outcome)
+
+    print(
+        json.dumps(
+            {
+                "selected_steps": outcome.selected_steps,
+                "fallbacks": outcome.fallbacks,
+                "met_min_quality": outcome.met_min_quality,
+                "budget_exhausted": outcome.budget_exhausted,
+                "total_search_cost_usd": outcome.total_search_cost_usd,
+                "selected_config": str(selected_path),
+                "report": str(report_path),
+            },
+            indent=2,
+        )
+    )
+    if not outcome.met_min_quality:
+        logging.getLogger(__name__).warning(
+            "no combination reached min_quality=%.3f; wrote best effort to %s", args.min_quality, selected_path
+        )
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     parser = argparse.ArgumentParser(prog="compliance-planner")
@@ -201,8 +276,26 @@ def main() -> None:
     lb.add_argument("--request-timeout-s", type=float, default=None, help="override REQUEST_TIMEOUT_S")
     lb.add_argument("--label", default="run")
     lb.set_defaults(func=cmd_load_bench)
+    opt = sub.add_parser("optimize", help="search per-step models under a budget and write config/selected.yaml")
+    opt.add_argument("--eval", default="eval/scenarios.jsonl", help="path to evaluation scenarios")
+    opt.add_argument("--ids", default=None, help="optional comma-separated scenario ids")
+    opt.add_argument("--min-quality", type=float, default=0.8, help="minimum required quality score")
+    opt.add_argument("--budget-usd", type=float, default=5.0, help="maximum USD spend for the search")
+    opt.add_argument("--sample-size", type=int, default=6, help="pilot scenarios before full confirmation (0 = full)")
+    opt.add_argument("--concurrency", type=int, default=4, help="concurrent eval scenarios per trial")
+    opt.add_argument("--judge", default=None, help="judge model id (defaults to JUDGE_MODEL_ID)")
+    opt.add_argument("--exclude", default=None, help="comma-separated model ids to exclude from candidates")
+    opt.add_argument("--selected-out", default=None, help="output path for selected YAML (default: SELECTED_CONFIG)")
+    opt.add_argument("--report-out", default="reports/optimize.csv", help="output path for CSV report")
+    opt.set_defaults(func=cmd_optimize)
     args = parser.parse_args()
     args.func(args)
+
+
+def main_optimize() -> None:
+    """Entry point for the standalone `optimize` CLI command."""
+    sys.argv = [sys.argv[0], "optimize", *sys.argv[1:]]
+    main()
 
 
 if __name__ == "__main__":

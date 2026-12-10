@@ -9,6 +9,7 @@ Two levels, so that cheap changes can be measured cheaply:
                surviving citation supports its claim.
 """
 
+import asyncio
 from dataclasses import dataclass
 import datetime as dt
 import json
@@ -19,6 +20,7 @@ from pydantic import BaseModel
 
 from compliance_planner.index import Chunk
 from compliance_planner.llm import LLMClient, ModelConfig, extract_json_object
+from compliance_planner.llm.budget import BudgetExceeded, CostMeter, RequestBudget
 from compliance_planner.pipeline import Planner, PlanResult
 from compliance_planner.precedence import Manifest
 from compliance_planner.schemas import PlanResponse
@@ -145,10 +147,30 @@ def _render_answer(r: PlanResponse) -> str:
     return "\n".join(lines)
 
 
-async def _judge(llm: LLMClient, judge: ModelConfig, system: str, user: str, n: int, key: str) -> tuple[list[bool], float]:
+async def _judge(
+    llm: LLMClient,
+    judge: ModelConfig,
+    system: str,
+    user: str,
+    n: int,
+    key: str,
+    meter: CostMeter | None = None,
+) -> tuple[list[bool], float]:
     text = ""
+    judge_budget = RequestBudget(cap_usd=float("inf"))
     for _ in range(3):
-        resp = await llm.complete(judge, system, user, max_tokens=4096)
+        res = None
+        if meter is not None:
+            est_in = (len(system) + len(user)) // 3 + 64
+            res = await meter.reserve(judge_budget, judge.cost_usd(est_in, 4096))
+        try:
+            resp = await llm.complete(judge, system, user, max_tokens=4096)
+        except BaseException:
+            if meter is not None and res is not None:
+                await meter.settle(judge_budget, res, 0.0)
+            raise
+        if meter is not None and res is not None:
+            await meter.settle(judge_budget, res, resp.cost_usd, resp.input_tokens, resp.output_tokens)
         text = resp.text
         try:
             verdicts = {int(v["id"]): bool(v[key]) for v in _Verdicts.model_validate(extract_json_object(text)).results}
@@ -168,79 +190,102 @@ async def evaluate_end_to_end(
     max_cost_usd: float,
     on_row=None,
     done_rows: list[dict] | None = None,
+    concurrency: int = 1,
+    meter: CostMeter | None = None,
+    stop_on_budget: bool = False,
 ) -> dict:
-    rows = list(done_rows or [])  # rows from an interrupted run, kept as they were
-    finished = {r["id"] for r in rows}
-    for s in scenarios:
-        if s.id in finished:
-            continue
-        try:
-            result: PlanResult = await planner.run(s.scenario, max_cost_usd)
-        except Exception as exc:  # a failed answer scores 0 and is reported; it must not end the run
-            row = _failed_row(s, exc)
-            rows.append(row)
+    existing = list(done_rows or [])  # rows from an interrupted run, kept as they were
+    finished = {r["id"] for r in existing}
+    pending = [s for s in scenarios if s.id not in finished]
+    sem = asyncio.Semaphore(max(1, concurrency))
+
+    async def _eval_one(s: Scenario) -> dict:
+        async with sem:
+            try:
+                result: PlanResult = await planner.run(s.scenario, max_cost_usd)
+            except BudgetExceeded as exc:
+                if stop_on_budget:
+                    raise
+                row = _failed_row(s, exc)
+                if on_row:
+                    on_row(row)
+                return row
+            except Exception as exc:  # a failed answer scores 0 and is reported; it must not end the run
+                row = _failed_row(s, exc)
+                if on_row:
+                    on_row(row)
+                return row
+            r = result.response
+
+            # key points and forbidden statements (judge, one call): statements 1..k are the key
+            # points, k+1.. the statements a correct answer must not make.
+            statements = [k["point"] for k in s.key_points] + list(s.must_not_include)
+            st_text = "\n".join(f"{i}. {t}" for i, t in enumerate(statements, start=1))
+            verdicts, judge_cost = await _judge(
+                llm,
+                judge,
+                JUDGE_COVERAGE_SYSTEM,
+                f"ANSWER:\n{_render_answer(r)}\n\nSTATEMENTS:\n{st_text}",
+                len(statements),
+                "covered",
+                meter=meter,
+            )
+            covered, violated = verdicts[: len(s.key_points)], verdicts[len(s.key_points) :]
+
+            # support of every surviving claim (judge)
+            claims = [(p.step, p.citations) for p in r.plan] + [(f"{n.what} (not allowed)", n.citations) for n in r.not_allowed]
+            supported: list[bool] = []
+            if claims:
+                claim_text = "\n\n".join(
+                    f"{i}. CLAIM: {text}\n   QUOTED: " + " | ".join(f'"{c.quote}"' for c in cits)
+                    for i, (text, cits) in enumerate(claims, start=1)
+                )
+                supported, cost2 = await _judge(llm, judge, JUDGE_SUPPORT_SYSTEM, claim_text, len(claims), "supported", meter=meter)
+                judge_cost += cost2
+
+            dropped_claims = sum(1 for d in result.dropped if d["kind"] in {"plan_step", "not_allowed"})
+            moved_claims = sum(1 for d in result.dropped if d["kind"] == "moved_to_open_questions")
+            cited = {(c.document, c.page) for p in r.plan for c in p.citations} | {
+                (c.document, c.page) for n in r.not_allowed for c in n.citations
+            }
+            stale = sorted({d for d, _ in cited if d in s.must_not_rely_on or not manifest.in_force(d)})
+            hits = _gold_hits(s.citations, cited)
+            row = {
+                "id": s.id,
+                "tags": list(s.tags),
+                "key_point_coverage": sum(covered) / len(covered),
+                # accuracy: covered key points, minus one for every forbidden statement the answer makes
+                "accuracy": max(0.0, (sum(covered) - sum(violated)) / len(covered)),
+                "key_points_missed": [k["point"] for k, ok in zip(s.key_points, covered) if not ok],
+                "forbidden_stated": [t for t, bad in zip(s.must_not_include, violated) if bad],
+                "citation_recall": sum(hits) / len(hits) if hits else None,
+                "draft_claims": len(claims) + dropped_claims + moved_claims,
+                "dropped_claims": dropped_claims,
+                "moved_claims": moved_claims,
+                "label_repairs": sum(1 for d in result.dropped if d["kind"] == "label_repaired"),
+                "final_claims": len(claims),
+                "unsupported_final_claims": sum(1 for ok in supported if not ok),
+                "not_allowed_detected": bool(r.not_allowed) if s.expect_not_allowed else None,
+                "open_question_detected": bool(r.open_questions) if s.expect_open_question else None,
+                "stale_citations": stale,
+                "cost_usd": r.usage.cost_usd,
+                "judge_cost_usd": judge_cost,
+                "input_tokens": r.usage.input_tokens,
+                "output_tokens": r.usage.output_tokens,
+                "latency_ms": r.usage.latency_ms,
+                "answer": r.model_dump(),
+                "dropped": result.dropped,
+                "error": None,
+            }
             if on_row:
                 on_row(row)
-            continue
-        r = result.response
+            return row
 
-        # key points and forbidden statements (judge, one call): statements 1..k are the key
-        # points, k+1.. the statements a correct answer must not make.
-        statements = [k["point"] for k in s.key_points] + list(s.must_not_include)
-        st_text = "\n".join(f"{i}. {t}" for i, t in enumerate(statements, start=1))
-        verdicts, judge_cost = await _judge(
-            llm, judge, JUDGE_COVERAGE_SYSTEM, f"ANSWER:\n{_render_answer(r)}\n\nSTATEMENTS:\n{st_text}", len(statements), "covered"
-        )
-        covered, violated = verdicts[: len(s.key_points)], verdicts[len(s.key_points) :]
-
-        # support of every surviving claim (judge)
-        claims = [(p.step, p.citations) for p in r.plan] + [(f"{n.what} (not allowed)", n.citations) for n in r.not_allowed]
-        supported: list[bool] = []
-        if claims:
-            claim_text = "\n\n".join(
-                f"{i}. CLAIM: {text}\n   QUOTED: " + " | ".join(f'"{c.quote}"' for c in cits)
-                for i, (text, cits) in enumerate(claims, start=1)
-            )
-            supported, cost2 = await _judge(llm, judge, JUDGE_SUPPORT_SYSTEM, claim_text, len(claims), "supported")
-            judge_cost += cost2
-
-        dropped_claims = sum(1 for d in result.dropped if d["kind"] in {"plan_step", "not_allowed"})
-        moved_claims = sum(1 for d in result.dropped if d["kind"] == "moved_to_open_questions")
-        cited = {(c.document, c.page) for p in r.plan for c in p.citations} | {
-            (c.document, c.page) for n in r.not_allowed for c in n.citations
-        }
-        stale = sorted({d for d, _ in cited if d in s.must_not_rely_on or not manifest.in_force(d)})
-        hits = _gold_hits(s.citations, cited)
-        row = {
-            "id": s.id,
-            "tags": list(s.tags),
-            "key_point_coverage": sum(covered) / len(covered),
-            # accuracy: covered key points, minus one for every forbidden statement the answer makes
-            "accuracy": max(0.0, (sum(covered) - sum(violated)) / len(covered)),
-            "key_points_missed": [k["point"] for k, ok in zip(s.key_points, covered) if not ok],
-            "forbidden_stated": [t for t, bad in zip(s.must_not_include, violated) if bad],
-            "citation_recall": sum(hits) / len(hits) if hits else None,
-            "draft_claims": len(claims) + dropped_claims + moved_claims,
-            "dropped_claims": dropped_claims,
-            "moved_claims": moved_claims,
-            "label_repairs": sum(1 for d in result.dropped if d["kind"] == "label_repaired"),
-            "final_claims": len(claims),
-            "unsupported_final_claims": sum(1 for ok in supported if not ok),
-            "not_allowed_detected": bool(r.not_allowed) if s.expect_not_allowed else None,
-            "open_question_detected": bool(r.open_questions) if s.expect_open_question else None,
-            "stale_citations": stale,
-            "cost_usd": r.usage.cost_usd,
-            "judge_cost_usd": judge_cost,
-            "input_tokens": r.usage.input_tokens,
-            "output_tokens": r.usage.output_tokens,
-            "latency_ms": r.usage.latency_ms,
-            "answer": r.model_dump(),
-            "dropped": result.dropped,
-            "error": None,
-        }
-        rows.append(row)
-        if on_row:
-            on_row(row)
+    if concurrency <= 1:
+        new_rows = [await _eval_one(s) for s in pending]
+    else:
+        new_rows = list(await asyncio.gather(*(_eval_one(s) for s in pending)))
+    rows = existing + new_rows
 
     all_rows, rows = rows, [r for r in rows if r["error"] is None]  # rows = answered scenarios
     draft = sum(r["draft_claims"] for r in rows)

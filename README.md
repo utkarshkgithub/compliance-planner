@@ -29,7 +29,7 @@ The project is built incrementally. Each change is measured against a fixed benc
 | Clause-aware chunking | **Next, decision pending** | Current chunker is measurably weak; see [Open decisions](#open-decisions) |
 | Model gateway: per-model rate limits, retries, fallback chains (on error, rate limit and timeout), request deadline, strict budget caps | Done | Every pipeline call goes through it; load- and failure-tested with real models (see [Parallel load and provider failure](#parallel-load-and-provider-failure)) |
 | Several models from different hosts | Done | Self-hosted `qwen3:8b` plus two hosted OpenAI-compatible endpoints (Qwen3.5-9B, Gemma-4-E4B) |
-| Per-step model selection (`optimize`) | Not started | Chains are already read from `config/selected.yaml` when present |
+| Per-step model selection (`optimize`) | Done | Budgeted search over step combinations writes `config/selected.yaml` and `reports/optimize.csv` |
 | Python client library | Done | `pip install ./client`; sync and async (`compliance_planner_client`), typed models/exceptions, retries |
 | Docker | Not started | `Dockerfile` / `docker-compose.yml` are stale (still reference a removed Neo4j service) |
 
@@ -269,12 +269,15 @@ uv run uvicorn compliance_planner.app:app --port 8000
 curl -s localhost:8000/v1/plan -H 'Content-Type: application/json' \
   -d '{"scenario": "A broker wants to host its API order-routing server in Singapore."}'
 
-# 4. Benchmark
+# 4. Optimize per-step models under a budget
+uv run python -m compliance_planner.cli optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5
+
+# 5. Benchmark
 uv run python -m compliance_planner.cli eval --retrieval-only    # minutes, retrieval only
 uv run python -m compliance_planner.cli eval --label my-run      # full end-to-end, judged
 uv run python -m compliance_planner.cli eval --ids s03,s09       # a subset
 
-# 5. Tests (no model or network needed)
+# 6. Tests (no model or network needed)
 uv run pytest
 ```
 
