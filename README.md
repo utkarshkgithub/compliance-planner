@@ -215,6 +215,15 @@ No result is reported. The runs were stopped when the compute credit ran out, be
 
 The selected configs and judge are reproducible with `SELECTED_CONFIG`, `JUDGE_MODEL_ID` and `REQUEST_TIMEOUT_S`; each report now records the model chain per step.
 
+A second attempt uses hosted models only: Nemotron 3.5 Lightning (30B, 3B active) stands in for qwen3:8b, which the hosted catalog does not offer. The configs are `config/experiments/lightning-all-steps.yaml` and `config/experiments/ultra-draft.yaml`, judged by Nemotron 3.5 Super. The Lightning baseline finished; the Ultra run was paused at 9 of 29 scenarios and is still to be run.
+
+| Run (29 scenarios, Super judge) | Quality | Accuracy | Holdout accuracy | Hallucination | Citation recall | Forbidden statements | Failed | p50 latency |
+|---|---|---|---|---|---|---|---|---|
+| Lightning, every step | 0.61 | 62.5% | 60.0% | 2.0% | 69.4% | 4 | 1 (s17: no valid JSON for the plan) | 27 s |
+| Ultra drafts the plan | pending | | | | | | | |
+
+These numbers use a different judge and model from runs 1–3 above and are not comparable with them.
+
 The engineering log, `docs/engineering-log.md`, records each failure along the way and how it was resolved.
 
 ---
