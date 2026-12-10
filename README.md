@@ -204,6 +204,17 @@ Latency in these runs (p50 ~3–8 minutes) is dominated by deliberately low requ
 
 Raw rows: `reports/eval/20261210-023109-normal-load/`, `reports/eval/20261210-024808-timeout-fallback-load/`; the failing first attempts are kept in `…-022356-normal-load/`, `…-022759-normal-load/` and `…-023508-timeout-fallback-load/`.
 
+### Larger drafting model (incomplete)
+
+A comparison was started to test whether a larger drafting model raises accuracy: qwen3:8b for every step against Nemotron 3 Ultra (550B, hosted) for the plan step only, with decompose and verify on qwen3:8b in both runs. Nemotron 3.5 Super was chosen as an independent judge for both runs. GLM 5.3 Flash was tried first and dropped because the hosted endpoint never answered.
+
+No result is reported. The runs were stopped when the compute credit ran out, before any of them finished all 29 scenarios. Two defects in the evaluation harness were found and fixed on the way:
+
+- A judge call that returned no readable verdict ended the whole run. The judge now runs with reasoning disabled, has three attempts and reports its last output on failure.
+- A single scenario failure (here, the 300 s request deadline) ended the whole run. A failed scenario is now scored 0, listed under `failed` and counted in accuracy.
+
+The selected configs and judge are reproducible with `SELECTED_CONFIG`, `JUDGE_MODEL_ID` and `REQUEST_TIMEOUT_S`; each report now records the model chain per step.
+
 The engineering log, `docs/engineering-log.md`, records each failure along the way and how it was resolved.
 
 ---

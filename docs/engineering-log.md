@@ -154,3 +154,20 @@ Replaying the baseline's rejected citations, 23 of 29 now pass. The 6 still reje
 
 **What else it showed.** The hosted model returned 429s even though we never sent it more than 20 requests a minute. Its real limit is lower than the one I configured. The client-side limit is only as good as the number in the config.
 
+### 18. The eval died on one bad judge reply
+
+**What failed.** I started a full comparison of qwen3:8b against Nemotron Ultra for drafting, judged by Nemotron Super. The baseline crashed at scenario 24 of 29 and the Ultra run at its first scenario, both because the judge once returned no verdict I could parse. All results are written at the end, so both runs were lost.
+
+**Why.** Super is a reasoning model. On a short test it answered correctly with thinking on or off, so I can't prove the cause, but long inputs leave little room after reasoning. And my harness treated one unreadable reply as fatal for the whole run.
+
+**What I did.** The judge now runs with thinking disabled, gets three attempts, and its last output goes into the error so the next failure is diagnosable.
+
+### 19. One slow scenario ended the eval
+
+**What failed.** On the rerun, both runs stopped on the 300 s request deadline: the baseline after 19 scenarios, the Ultra run after 1. Two evals shared one T4, and Ultra takes around 240 s to draft.
+
+**Why.** The eval let any exception from the planner escape. The 300 s limit is right for the live API but has nothing to do with answer quality.
+
+**What I did.** A failed scenario is now scored 0, listed under `failed` and kept in the report, and the eval can raise the deadline with `REQUEST_TIMEOUT_S`. A test covers a run where every scenario fails. The compute credit ran out before the third attempt finished, so the comparison itself is still open.
+
+**What I learned.** A benchmark harness should be at least as fault-tolerant as the service it measures. Otherwise an hour of compute disappears into a single exception.
