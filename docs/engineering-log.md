@@ -32,23 +32,7 @@ A running record of what failed, why it failed, and what I changed. Entries are 
 
 **Learning.** Check the status code before trusting a response body. "Empty" was a symptom, not the bug.
 
-### 4. Embedding the corpus on a laptop CPU was too slow
-
-**What failed.** Building the index on my laptop CPU was still not finished after 13 minutes.
-
-**Why.** Embedding about 2,000 passages with a base-size model is GPU work.
-
-**What I did.** I moved the full index build to a GPU job (about 5 minutes end to end). I kept query-time embeddings on CPU, which is a few milliseconds per query, and checked that both sides produce the same vectors. The rule I now follow: jobs under about 5 minutes run locally, longer ones run on the GPU machine.
-
-### 5. Benchmarks on different hardware are not comparable
-
-**What failed.** I started the first end-to-end benchmark on a T4 at about 25 tokens/s, so the full run would have taken roughly an hour.
-
-**Why it mattered.** Switching GPUs mid-project changes outputs slightly, because floating-point order differs and near-tied tokens can flip. Scores from two machines should not be compared.
-
-**What I did.** I stopped the run after 4 scenarios and moved the model to an A100 (about 100 tokens/s, 4× faster). The baseline was then rerun from scratch, so every comparison since has been on the same hardware.
-
-### 6. I ran the model with greedy decoding against its own guidance
+### 4. I ran the model with greedy decoding against its own guidance
 
 **What failed.** Every call used `temperature: 0`, a hard-coded default.
 
@@ -58,7 +42,7 @@ A running record of what failed, why it failed, and what I changed. Entries are 
 
 **Learning.** Check the model card before picking settings; defaults that are right for one model are wrong for another.
 
-### 7. My own quote verifier was throwing away correct answers
+### 5. My own quote verifier was throwing away correct answers
 
 **What failed.** In the baseline, the code quote check dropped 20 of 85 drafted claims, and accuracy was only 66.5%. When I read the answers next to the gold set, one scenario (an analyst using AI tools) had drafted all three correct obligations. All three were then deleted by the verifier.
 
@@ -76,7 +60,7 @@ Replaying the baseline's rejected citations, 23 of 29 now pass. The 6 still reje
 
 **Learning.** A safety check can quietly become the biggest source of error. I only found this by reading failures by hand instead of trusting the aggregate number.
 
-### 8. Old regulation wording could be quoted as current
+### 6. Old regulation wording could be quoted as current
 
 **What failed.** The consolidated RA Regulations keep the earlier text of amended clauses in footnotes ("Prior to its substitution, clause (u) read as under: …"). That text was indexed like any other passage.
 
@@ -86,25 +70,25 @@ Replaying the baseline's rejected citations, 23 of 29 now pass. The 6 still reje
 
 **Why I replaced it.** The regex matched one document's phrasing. It was a hand-written rule for one PDF, and the next amended document would phrase its footnotes differently. I switched to page layout: footnotes are set in a smaller font than the body text and sit in the lower part of the page. Ingestion now finds each document's body font size and drops the trailing run of smaller lines in the lower 60% of the page. Measured against the regex: old-wording markers 0 (the one remaining "read as under" is real text in the corrigendum), stray page-furniture lines 342 → 84, source recall unchanged at 91.7%. The four scenarios that touch amended clauses gave no stale citations. That sample is too small to show an accuracy change either way.
 
-### 9. A document of uncertain status had full authority
+### 7. A document of uncertain status had full authority
 
 **What failed.** The June 2026 SEBI chapter on trading software is a tracked-changes copy, with no issue number or effective date. It was marked in force at SEBI level, so it could override NSE circulars.
 
 **What I did.** I added an `uncertain` status to the manifest. The document can still be found and cited. The prompt is told it never prevails over an in-force circular and that an answer resting on it alone must say so. Its passages also fill source slots last.
 
-### 10. I assumed retrieval misses came from too few source slots; they did not
+### 8. I assumed retrieval misses came from too few source slots; they did not
 
 **What I measured.** Four scenarios miss a gold page. Raising the number of sources from 18 to 24 to 30 changed nothing: recall stayed at 91.7%. Taking more results per query raised recall (6 → 10 results: 96.6%; 20 results: 98.9%), but at 2.7× the prompt size.
 
 **Why it matters.** The missing pages rank too low, so chunk quality or reranking is the lever, not more context. I'm keeping the measurement to decide between a clause-aware chunker and a reranker.
 
-### 11. The judge is the model under test
+### 9. The judge is the model under test
 
 **Risk.** qwen3:8b both writes and grades the answers. Since I added an in-pipeline "does the quote support the claim" check that uses the same model, a falling hallucination rate could partly be the model agreeing with itself.
 
 **What I did.** I checked the judge's key-point verdicts by hand on 6 answers. It was right on all of them: every missed point really was missing. The hallucination number stays provisional until a judge from a different model family grades it.
 
-### 12. Loosening the support check made answers worse, not better
+### 10. Loosening the support check made answers worse, not better
 
 **What failed.** Adding an LLM support check (each claim against its quote) cut the hallucination rate from 28% to 8%, but accuracy fell from 66.5% to 54.9%. I assumed the check was too strict, softened its prompt to accept "the core of the claim", and re-ran the whole set.
 
@@ -112,7 +96,7 @@ Replaying the baseline's rejected citations, 23 of 29 now pass. The 6 still reje
 
 **What I did.** I reverted to the strict prompt. The gap to work on is in generation (quoting verbatim, completeness), not verification. The lesson: change one thing and measure it before assuming where the loss comes from.
 
-### 13. A token bucket does not enforce a per-minute limit
+### 11. A token bucket does not enforce a per-minute limit
 
 **What failed.** My rate limiter's test sent 100 requests at a 60-per-minute limit and found 62 inside one 60-second window.
 
@@ -120,7 +104,7 @@ Replaying the baseline's rejected citations, 23 of 29 now pass. The 6 still reje
 
 **What I did.** I replaced it with an exact sliding window: a call waits until the total over the last 60 seconds leaves room for it. Token estimates are corrected to the real count after each call, so an over-estimate does not keep capacity booked.
 
-### 14. Reserving the estimated cost did not guarantee "never overspend"
+### 12. Reserving the estimated cost did not guarantee "never overspend"
 
 **What failed.** Under 50 parallel requests against a $3 budget, the meter ended at $3.30.
 
@@ -128,7 +112,7 @@ Replaying the baseline's rejected citations, 23 of 29 now pass. The 6 still reje
 
 **What I did.** The gateway now learns each model's hidden per-call overhead from the token counts the provider reports, and adds it to later reservations. The overhead only ever grows. An overrun counter makes any miss visible, and the test asserts it stays at zero after the first call.
 
-### 15. A 429 is not always a rate limit
+### 13. A 429 is not always a rate limit
 
 **What failed.** The first real call to a hosted per-token model worked. Every call after that returned HTTP 429, and my client retried them as rate limits.
 
@@ -136,7 +120,7 @@ Replaying the baseline's rejected citations, 23 of 29 now pass. The 6 still reje
 
 **What I did.** I stopped and asked for billing to be enabled instead of working around it. The gateway should treat this response as non-retryable and move straight to the next model in the chain.
 
-### 16. A model that answered badly never triggered fallback
+### 14. A model that answered badly never triggered fallback
 
 **What failed.** In the first parallel load test, all 25 requests failed with "invalid JSON", although a second, working model was configured as fallback.
 
@@ -144,7 +128,7 @@ Replaying the baseline's rejected citations, 23 of 29 now pass. The 6 still reje
 
 **What I did.** When a model's output is still invalid after the one repair attempt, the step now moves to the next model in its chain. On the rerun, 25 of 25 succeeded and 64 calls were answered by the fallback.
 
-### 17. The fallback model was asleep
+### 15. The fallback model was asleep
 
 **What failed.** After that fix, all 75 fallback calls failed with `503 no upstreams available`.
 
@@ -152,7 +136,7 @@ Replaying the baseline's rejected citations, 23 of 29 now pass. The 6 still reje
 
 **What I did.** I made retries configurable (`MAX_RETRIES`, `RETRY_MAX_DELAY_S`) and reran with the endpoint warm. The real lesson is operational: a fallback that is cold when the primary fails is no fallback. In production it needs a warm minimum or a provider that does not scale to zero.
 
-### 18. The rate limiter broke its own limit when the provider failed
+### 16. The rate limiter broke its own limit when the provider failed
 
 **What failed.** With the primary timing out on every call, the load test counted 55 calls to it inside one 60-second window, against a limit of 30. The unit tests had passed.
 
