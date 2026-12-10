@@ -144,3 +144,13 @@ Replaying the baseline's rejected citations, 23 of 29 now pass. The 6 still reje
 
 **What I did.** A call is now admitted only when both the request and token limits have room, and both are booked at the same instant. I replayed the exact load pattern at 100× speed against both versions: 55 starts in a window on the old limiter, 30 on the new one. That replay is now the regression test, and it fails on the old code. The rerun of the real load test showed 30 of 30.
 
+### 17. Load beyond the limit queued up instead of falling back
+
+**What failed.** My gateway respected every model's rate limit, but when the primary was at its limit, calls simply waited for it. With 40 parallel requests the median request took 8 minutes while the fallback model sat mostly idle. The guide asks for fallback on error, rate limit or timeout, and for a clean `rate_limited` error when waiting would exceed the timeout. I had treated rate limits as something to wait out.
+
+**Why.** Fallback was wired only to failures (429, 5xx, timeouts, unusable output). A model at its own client-side limit never failed. It just made callers wait, and nothing bounded how long.
+
+**What I did.** Before each call, the limiter estimates the wait, counting calls already queued. A model that would make the call wait longer than 5 s passes it to the next model in the chain. A request that no model can serve before its deadline fails at once with 429 and makes no provider call. Same 40 requests, same models: wall time 580 s → 206 s, p50 latency 482 s → 128 s, both models at exactly 20 of 20 requests in their busiest minute.
+
+**What else it showed.** The hosted model returned 429s even though we never sent it more than 20 requests a minute. Its real limit is lower than the one I configured. The client-side limit is only as good as the number in the config.
+

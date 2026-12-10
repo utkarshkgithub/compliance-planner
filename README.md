@@ -27,7 +27,7 @@ The project is built incrementally. Each change is measured against a fixed benc
 | `POST /v1/plan` with spec'd JSON and error envelope | Done | |
 | Evaluation set (23 scenarios) and benchmark harness | Done | See [Benchmarks](#benchmarks) |
 | Clause-aware chunking | **Next, decision pending** | Current chunker is measurably weak; see [Open decisions](#open-decisions) |
-| Model gateway: per-model rate limits, retries, fallback chains, strict budget caps | Done | Every pipeline call goes through it; load- and failure-tested with real models (see [Parallel load and provider failure](#parallel-load-and-provider-failure)) |
+| Model gateway: per-model rate limits, retries, fallback chains (on error, rate limit and timeout), request deadline, strict budget caps | Done | Every pipeline call goes through it; load- and failure-tested with real models (see [Parallel load and provider failure](#parallel-load-and-provider-failure)) |
 | Several models from different hosts | Done | Self-hosted `qwen3:8b` plus two hosted OpenAI-compatible endpoints (Qwen3.5-9B, Gemma-4-E4B) |
 | Per-step model selection (`optimize`) | Not started | Chains are already read from `config/selected.yaml` when present |
 | Python client library | Not started | |
@@ -183,6 +183,22 @@ What the first attempts showed, and what changed:
 1. **A model that answers with unusable output did not trigger fallback.** Qwen3.5-9B is a reasoning model; with the decompose step's 1,024-token cap it spent the whole budget thinking and returned empty content. All 25 requests failed although a working fallback was configured. Now, when a model's output is still invalid after the one repair attempt, the step moves on to the next model in its chain.
 2. **The fallback model was cold.** The hosted endpoint had scaled to zero and answered `503 no upstreams available` during its ~3-minute start, faster than the retry backoff could wait out. Retries are now configurable (`MAX_RETRIES`, `RETRY_MAX_DELAY_S`); the run was repeated with both endpoints warm. Keeping a fallback warm is an operational decision, noted for the deployment.
 3. **The request limit was broken under failure: 55 calls in 60 s against a limit of 30.** The limiter took a request slot, then queued for tokens; when timed-out calls returned their tokens, the queued calls started together. Requests and tokens are now admitted together at one instant. A replay of the same load pattern at 200× speed is a unit test: 55 on the old limiter, 30 on the new one.
+
+**Fallback on rate limit** (guide 4.3: fall back on error, rate limit *or* timeout). Until this change, a call whose model was at its own rate limit waited in line for that model; fallback only happened after failures. Now a model whose limit would make the call wait more than `RATE_LIMIT_MAX_WAIT_S` (5 s) passes it to the next model in the chain, and a request that no model can serve before `REQUEST_TIMEOUT_S` (300 s) fails at once with 429 `rate_limited`, without calling any provider. Measured with 40 parallel requests on two hosted models (Nemotron 3.5 Lightning → Nemotron 3.5 Bolt, 20 requests/min each); "before" is the same code forced to always wait:
+
+| 40 parallel requests | Before: wait for the primary | After: fall back at the limit |
+|---|---|---|
+| Succeeded | 40 / 40 | 40 / 40 |
+| Wall time | 580 s | 206 s |
+| Latency p50 / p95 | 482 s / 559 s | 128 s / 197 s |
+| Calls served by the fallback | 15 | 66 (29 diverted at the primary's limit) |
+| Busiest 60 s per model / limit | 20/20, 9/20 | 20/20, 20/20 |
+| 429s returned by the provider | 76 | 20 |
+| Token totals exact | yes | yes |
+
+The provider still returned 429s although our client never sent more than 20 requests in a minute, so its real limit for this model is below the 20 configured. The configured limit should match the provider's; the gateway's retry and fallback absorbed the difference here. Raw rows: `reports/eval/20261210-102754-rl-before-load/`, `reports/eval/20261210-103845-rl-after-load/`.
+
+Reasoning models also needed one config option: Nemotron Lightning spent its whole 1,024-token decompose budget on hidden thinking and returned empty content. Models now take an optional `extra_body` in `models.yaml`, sent as-is to the provider (here `chat_template_kwargs: {enable_thinking: false}`): decompose then took 102 tokens and 1.4 s.
 
 Latency in these runs (p50 ~3–8 minutes) is dominated by deliberately low request limits and by the forced timeouts, not by the models. Cost: both hosted endpoints are billed per GPU-second (H100 and A100-40GB); together they cost $3.39 for about 40 minutes up, including idle time and cold starts, according to the provider's billing report. Their per-token price in `models.yaml` is therefore 0, like the self-hosted model.
 
