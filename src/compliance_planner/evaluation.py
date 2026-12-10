@@ -167,9 +167,13 @@ async def evaluate_end_to_end(
     scenarios: list[Scenario],
     max_cost_usd: float,
     on_row=None,
+    done_rows: list[dict] | None = None,
 ) -> dict:
-    rows = []
+    rows = list(done_rows or [])  # rows from an interrupted run, kept as they were
+    finished = {r["id"] for r in rows}
     for s in scenarios:
+        if s.id in finished:
+            continue
         try:
             result: PlanResult = await planner.run(s.scenario, max_cost_usd)
         except Exception as exc:  # a failed answer scores 0 and is reported; it must not end the run

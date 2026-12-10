@@ -10,6 +10,7 @@ errors are never retried or bypassed. Models whose API key is not set are skippe
 """
 
 import asyncio
+import logging
 from collections import deque
 from dataclasses import dataclass
 import os
@@ -28,6 +29,8 @@ from compliance_planner.llm.client import (
     LLMTimeout,
 )
 from compliance_planner.llm.config import ModelConfig
+
+log = logging.getLogger(__name__)
 from compliance_planner.llm.rate_limiter import ModelLimiter
 
 RETRYABLE = (LLMRateLimited, LLMProviderError, LLMTimeout, LLMResponseError)
@@ -148,6 +151,8 @@ class Gateway:
                     if tokens is not None:
                         limiter.settle(tokens, 0)
                     last = exc
+                    log.warning("%s: %s attempt %d failed after %.0fs: %s", step, cfg.id, attempt + 1,
+                                time.monotonic() - started if started else 0.0, type(exc).__name__)
                     if attempt < self.policy.max_retries:
                         await self._sleep(self._delay(exc, attempt))
                         continue

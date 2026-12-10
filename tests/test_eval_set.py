@@ -57,3 +57,23 @@ def test_failed_scenario_is_scored_zero_not_fatal():
     assert report["summary"]["failed"] == ["s01", "s19"]
     assert report["summary"]["accuracy_pct"] == 0
     assert all(r["error"] == "RuntimeError: deadline" for r in report["rows"])
+
+
+def test_resume_skips_finished_scenarios():
+    import asyncio
+
+    from compliance_planner import evaluation as ev
+
+    asked = []
+
+    class Boom:
+        async def run(self, scenario, max_cost_usd):
+            asked.append(scenario)
+            raise RuntimeError("deadline")
+
+    scenarios = load_scenarios(pathlib.Path("eval/scenarios.jsonl"), {"s01", "s19"})
+    s01 = next(s for s in scenarios if s.id == "s01")
+    kept = ev._failed_row(s01, RuntimeError("earlier"))
+    report = asyncio.run(ev.evaluate_end_to_end(Boom(), None, None, None, scenarios, 0.1, done_rows=[kept]))
+    assert len(asked) == 1 and asked[0] != s01.scenario  # only s19 ran
+    assert [r["id"] for r in report["rows"]] == ["s01", "s19"]
