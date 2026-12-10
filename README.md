@@ -30,7 +30,7 @@ The project is built incrementally. Each change is measured against a fixed benc
 | Model gateway: per-model rate limits, retries, fallback chains (on error, rate limit and timeout), request deadline, strict budget caps | Done | Every pipeline call goes through it; load- and failure-tested with real models (see [Parallel load and provider failure](#parallel-load-and-provider-failure)) |
 | Several models from different hosts | Done | Self-hosted `qwen3:8b` plus two hosted OpenAI-compatible endpoints (Qwen3.5-9B, Gemma-4-E4B) |
 | Per-step model selection (`optimize`) | Not started | Chains are already read from `config/selected.yaml` when present |
-| Python client library | Not started | |
+| Python client library | Done | `pip install ./client`; sync and async (`compliance_planner_client`), typed models/exceptions, retries |
 | Docker | Not started | `Dockerfile` / `docker-compose.yml` are stale (still reference a removed Neo4j service) |
 
 ---
