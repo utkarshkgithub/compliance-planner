@@ -49,7 +49,9 @@ class SlidingWindowLimiter:
             freed += e.amount
             if freed >= need:
                 return max(e.at + self.window_s - now, 1e-3)
-        return 1e-3
+        # More demand than one window can hold (only when queued calls are counted): roughly one
+        # extra window per extra limit's worth of demand.
+        return self.window_s * (1 + (need - freed) / self.limit)
 
     def _book(self, amount: float, now: float) -> _Entry:
         entry = _Entry(now, amount)
@@ -88,17 +90,34 @@ class ModelLimiter:
         self._clock = clock
         self._sleep = sleep
         self._lock = asyncio.Lock()
+        self._queued_requests = 0  # calls waiting in acquire() (they are served first: FIFO)
+        self._queued_tokens = 0.0
+
+    def estimated_wait(self, estimated_tokens: int) -> float:
+        """Seconds until a new call would be admitted, behind the calls already queued."""
+        now = self._clock()
+        amount = min(float(estimated_tokens), self.tokens.limit)
+        return max(
+            self.requests._wait_for(self._queued_requests + 1, now),
+            self.tokens._wait_for(self._queued_tokens + amount, now),
+        )
 
     async def acquire(self, estimated_tokens: int) -> _Entry:
         amount = min(float(estimated_tokens), self.tokens.limit)
-        async with self._lock:
-            while True:
-                now = self._clock()
-                wait = max(self.requests._wait_for(1, now), self.tokens._wait_for(amount, now))
-                if wait <= 0:
-                    self.requests._book(1, now)
-                    return self.tokens._book(amount, now)
-                await self._sleep(wait)
+        self._queued_requests += 1
+        self._queued_tokens += amount
+        try:
+            async with self._lock:
+                while True:
+                    now = self._clock()
+                    wait = max(self.requests._wait_for(1, now), self.tokens._wait_for(amount, now))
+                    if wait <= 0:
+                        self.requests._book(1, now)
+                        return self.tokens._book(amount, now)
+                    await self._sleep(wait)
+        finally:
+            self._queued_requests -= 1
+            self._queued_tokens -= amount
 
     def settle(self, token_entry: _Entry, actual_tokens: int) -> None:
         self.tokens.adjust(token_entry, actual_tokens)

@@ -59,6 +59,13 @@ class RetryPolicy:
     max_retries: int = 2  # per model, after the first attempt
     base_delay_s: float = 1.0
     max_delay_s: float = 30.0
+    # A model whose own rate limit would make the call wait longer than this is passed over for the
+    # next model in the chain that can start sooner (fallback on rate limit, before any 429).
+    rate_limit_max_wait_s: float = 5.0
+
+
+class AllModelsRateLimited(LLMRateLimited):
+    """Every model in the step's chain is at its rate limit beyond the request's deadline."""
 
 
 class Gateway:
@@ -89,6 +96,7 @@ class Gateway:
         self._input_overhead: dict[str, int] = {m: 0 for m in models}
         self.overruns = 0  # calls whose real cost exceeded the reservation (should stay 0)
         self.records: deque[CallRecord] = deque(maxlen=10_000)
+        self.diverted: dict[str, int] = {m: 0 for m in models}  # calls passed over because the model was at its limit
 
     @staticmethod
     def usable(cfg: ModelConfig) -> bool:
@@ -116,6 +124,7 @@ class Gateway:
             raise NoModelAvailable(f"step {step!r}: no usable model; set one of the env vars {missing}")
 
         base_in = estimate_tokens(system) + estimate_tokens(user)
+        chain = self._order_by_capacity(step, chain, base_in, max_tokens, budget)
         last: LLMError | None = None
         for cfg in chain:
             limiter = self.limiters[cfg.id]
@@ -125,7 +134,12 @@ class Gateway:
                 tokens = None
                 started = None
                 try:
-                    tokens = await limiter.acquire(est_in + max_tokens)
+                    try:
+                        tokens = await asyncio.wait_for(limiter.acquire(est_in + max_tokens), self._remaining(budget))
+                    except asyncio.TimeoutError:
+                        await self.meter.settle(budget, reservation, 0.0)
+                        last = AllModelsRateLimited(f"{cfg.id}: rate limit wait would pass the request deadline")
+                        break  # no time left on this model; try the next (it fails fast if none has room)
                     started = time.monotonic()
                     resp = await self.client.complete(cfg, system, user, max_tokens=max_tokens)
                 except RETRYABLE as exc:
@@ -160,3 +174,32 @@ class Gateway:
                 return resp
         assert last is not None
         raise last
+
+    def _remaining(self, budget: RequestBudget) -> float | None:
+        return None if budget.deadline is None else max(0.0, budget.deadline - time.monotonic())
+
+    def _order_by_capacity(
+        self, step: str, chain: list[ModelConfig], base_in: int, max_tokens: int, budget: RequestBudget
+    ) -> list[ModelConfig]:
+        """Fallback on rate limit: models that can start within `rate_limit_max_wait_s` keep their
+        chain order and go first; models at their limit follow, soonest-free first. If even the
+        soonest cannot start before the request's deadline, fail now with a 429 instead of waiting."""
+        waits = {
+            cfg.id: self.limiters[cfg.id].estimated_wait(base_in + self._input_overhead[cfg.id] + max_tokens)
+            for cfg in chain
+        }
+        ready = [cfg for cfg in chain if waits[cfg.id] <= self.policy.rate_limit_max_wait_s]
+        busy = sorted((cfg for cfg in chain if cfg not in ready), key=lambda c: waits[c.id])
+        if ready:
+            for cfg in chain:  # models ahead of the first ready one were passed over
+                if cfg in ready:
+                    break
+                self.diverted[cfg.id] += 1
+        remaining = self._remaining(budget)
+        if not ready and remaining is not None and waits[busy[0].id] > remaining:
+            raise AllModelsRateLimited(
+                f"step {step!r}: every model is at its rate limit; the soonest frees up in "
+                f"{waits[busy[0].id]:.0f}s, after the request deadline",
+                retry_after=waits[busy[0].id],
+            )
+        return ready + busy

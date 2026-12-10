@@ -23,6 +23,9 @@ class ModelConfig:
     temperature: float | None = None
     top_p: float | None = None
     seed: int | None = None  # OpenAI-compatible only; makes sampled runs repeatable where supported
+    # Optional provider-specific request fields, sent as-is (e.g. {"chat_template_kwargs":
+    # {"enable_thinking": false}} to stop a reasoning model spending the output budget on thinking).
+    extra_body: dict = field(default_factory=dict)
 
     def sampling(self) -> dict[str, float | int]:
         params = {"temperature": self.temperature, "top_p": self.top_p}
@@ -66,6 +69,7 @@ def load_models_config(path: str | pathlib.Path) -> list[ModelConfig]:
                 temperature=_opt(sampling.get("temperature"), float),
                 top_p=_opt(sampling.get("top_p"), float),
                 seed=_opt(sampling.get("seed"), int),
+                extra_body=dict(entry.get("extra_body") or {}),
             )
         )
     return models

@@ -30,6 +30,8 @@ class Settings:
     total_budget_usd: float  # process-wide spend limit across all requests
     max_retries: int  # retries per model after the first attempt, before falling back
     retry_max_delay_s: float  # cap on one backoff wait (Retry-After is honoured up to this)
+    rate_limit_max_wait_s: float  # longer queue at a model's rate limit -> use the next model in the chain
+    request_timeout_s: float  # a request that cannot get a model slot within this fails with 429
     cache_max_entries: int  # response cache size; 0 disables the cache
     cache_ttl_s: float
 
@@ -51,6 +53,8 @@ def load_settings() -> Settings:
         total_budget_usd=float(os.getenv("TOTAL_BUDGET_USD", "inf")),
         max_retries=int(os.getenv("MAX_RETRIES", "2")),
         retry_max_delay_s=float(os.getenv("RETRY_MAX_DELAY_S", "30")),
+        rate_limit_max_wait_s=float(os.getenv("RATE_LIMIT_MAX_WAIT_S", "5")),
+        request_timeout_s=float(os.getenv("REQUEST_TIMEOUT_S", "300")),
         cache_max_entries=int(os.getenv("CACHE_MAX_ENTRIES", "512")),
         cache_ttl_s=float(os.getenv("CACHE_TTL_S", "86400")),
     )

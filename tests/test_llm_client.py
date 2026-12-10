@@ -150,3 +150,16 @@ def test_load_models_config_reads_sampling(tmp_path) -> None:
     (cfg,) = load_models_config(path)
     assert (cfg.temperature, cfg.top_p, cfg.seed) == (0.6, None, 7)
     assert cfg.sampling() == {"temperature": 0.6}  # seed is not an Anthropic parameter
+
+
+def test_extra_body_from_config_is_sent_as_is() -> None:
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "x"}}], "usage": {}})
+
+    _run(handler, _cfg("openai", extra_body={"chat_template_kwargs": {"enable_thinking": False}}))
+    assert sent[0]["chat_template_kwargs"] == {"enable_thinking": False}

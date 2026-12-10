@@ -119,7 +119,9 @@ class Planner:
         manifest: Manifest,
         gateway: Gateway,
         cache: "ResponseCache[PlanResult] | None" = None,
+        request_timeout_s: float | None = None,
     ) -> None:
+        self._request_timeout_s = request_timeout_s
         missing = set(STEPS) - set(gateway.chains)
         if missing:
             raise ValueError(f"no model configured for steps: {sorted(missing)}")
@@ -132,7 +134,7 @@ class Planner:
             {
                 "prompts": [DECOMPOSE_SYSTEM, PLAN_SYSTEM, SUPPORT_SYSTEM],
                 "models": {
-                    s: [[m.id, m.api, m.base_url, m.model, m.sampling()] for m in gateway.chain(s)] for s in STEPS
+                    s: [[m.id, m.api, m.base_url, m.model, m.sampling(), m.extra_body] for m in gateway.chain(s)] for s in STEPS
                 },
                 "retrieval": [PER_QUERY_K, MAX_SOURCES, CONTEXT_CHAR_BUDGET],
                 "index": getattr(index, "fingerprint", None),
@@ -156,7 +158,8 @@ class Planner:
 
     async def _run(self, scenario: str, max_cost_usd: float) -> PlanResult:
         started = time.perf_counter()
-        ledger = RequestBudget(cap_usd=max_cost_usd)
+        deadline = None if self._request_timeout_s is None else time.monotonic() + self._request_timeout_s
+        ledger = RequestBudget(cap_usd=max_cost_usd, deadline=deadline)
 
         queries = await self.decompose(scenario, ledger)
         sources = await asyncio.to_thread(self.retrieve, queries)  # CPU work off the event loop

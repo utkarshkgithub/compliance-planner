@@ -19,7 +19,11 @@ def build_gateway(settings: Settings, llm: LLMClient, meter: CostMeter | None = 
 
 
 def retry_policy(settings: Settings) -> RetryPolicy:
-    return RetryPolicy(max_retries=settings.max_retries, max_delay_s=settings.retry_max_delay_s)
+    return RetryPolicy(
+        max_retries=settings.max_retries,
+        max_delay_s=settings.retry_max_delay_s,
+        rate_limit_max_wait_s=settings.rate_limit_max_wait_s,
+    )
 
 
 def build_planner(settings: Settings, llm: LLMClient, use_cache: bool = True, gateway: Gateway | None = None) -> Planner:
@@ -29,7 +33,9 @@ def build_planner(settings: Settings, llm: LLMClient, use_cache: bool = True, ga
         raise FileNotFoundError(f"no index at {settings.index_dir}; run `python -m compliance_planner.cli ingest`")
     index = Index.load(settings.index_dir, embedder, manifest)
     cache = ResponseCache(settings.cache_max_entries, settings.cache_ttl_s) if use_cache else None
-    return Planner(index, manifest, gateway or build_gateway(settings, llm), cache=cache)
+    return Planner(
+        index, manifest, gateway or build_gateway(settings, llm), cache=cache, request_timeout_s=settings.request_timeout_s
+    )
 
 
 def effective_cap(settings: Settings, requested: float | None) -> float:

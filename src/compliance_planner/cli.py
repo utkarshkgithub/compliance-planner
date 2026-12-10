@@ -132,14 +132,18 @@ def cmd_load_bench(args: argparse.Namespace) -> None:
 
     async def go() -> dict:
         async with LLMClient() as llm:
-            gateway = Gateway(
-                models, {step: chain for step in ("decompose", "plan", "verify")}, llm, CostMeter(s.total_budget_usd), retry_policy(s)
-            )
-            planner = build_planner(s, llm, use_cache=False, gateway=gateway)
+            policy = retry_policy(s)
+            if args.rate_limit_max_wait_s is not None:
+                policy = dataclasses.replace(policy, rate_limit_max_wait_s=args.rate_limit_max_wait_s)
+            gateway = Gateway(models, {step: chain for step in ("decompose", "plan", "verify")}, llm, CostMeter(s.total_budget_usd), policy)
+            settings = dataclasses.replace(s, request_timeout_s=args.request_timeout_s) if args.request_timeout_s else s
+            planner = build_planner(settings, llm, use_cache=False, gateway=gateway)
             return await ev.evaluate_load(planner, gateway, scenarios, args.concurrency, effective_cap(s, None))
 
     report = asyncio.run(go())
     report["summary"]["primary_timeout_s"] = args.primary_timeout_s
+    report["summary"]["rate_limit_max_wait_s"] = args.rate_limit_max_wait_s or s.rate_limit_max_wait_s
+    report["summary"]["request_timeout_s"] = args.request_timeout_s or s.request_timeout_s
     with (out / "load_rows.jsonl").open("w", encoding="utf-8") as f:
         for row in report["rows"]:
             f.write(json.dumps(row) + "\n")
@@ -180,6 +184,8 @@ def main() -> None:
     lb.add_argument("--primary", required=True, help="model id tried first for every step")
     lb.add_argument("--fallback", nargs="*", default=[], help="fallback model ids, in order")
     lb.add_argument("--primary-timeout-s", type=float, default=None, help="override the primary's timeout")
+    lb.add_argument("--rate-limit-max-wait-s", type=float, default=None, help="override RATE_LIMIT_MAX_WAIT_S")
+    lb.add_argument("--request-timeout-s", type=float, default=None, help="override REQUEST_TIMEOUT_S")
     lb.add_argument("--label", default="run")
     lb.set_defaults(func=cmd_load_bench)
     args = parser.parse_args()

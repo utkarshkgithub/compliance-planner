@@ -24,7 +24,7 @@ class FakeClient:
 
     async def complete(self, cfg, system, user, max_tokens=2048):
         self.calls.append(cfg.id)
-        outcome = self.script[cfg.id].pop(0) if self.script[cfg.id] else "ok"
+        outcome = self.script[cfg.id].pop(0) if self.script.get(cfg.id) else "ok"
         await asyncio.sleep(0)
         if outcome != "ok":
             raise outcome
@@ -169,8 +169,6 @@ def test_calls_waiting_for_tokens_do_not_burst_past_the_request_limit() -> None:
     """Regression from the parallel load test, replayed 200x faster: 25 requests x 3 steps x 3
     timed-out attempts, rpm 30, tpm 200k. Taking request slots before waiting for tokens let 55
     calls start inside one window; admitting both together keeps it at 30."""
-    import time
-
     from compliance_planner.llm.rate_limiter import ModelLimiter
 
     window = 60 / 200
@@ -179,7 +177,7 @@ def test_calls_waiting_for_tokens_do_not_burst_past_the_request_limit() -> None:
 
     async def attempt(estimated_tokens: int) -> None:
         entry = await limiter.acquire(estimated_tokens)
-        starts.append(time.monotonic())
+        starts.append(entry.at)  # the limiter's admission time (not affected by event-loop delays)
         await asyncio.sleep(5 / 200)  # the call times out after 5 s
         limiter.settle(entry, 0)
 
@@ -194,3 +192,46 @@ def test_calls_waiting_for_tokens_do_not_burst_past_the_request_limit() -> None:
     asyncio.run(go())
     assert len(starts) == 225
     assert max(len([s for s in starts if t - window < s <= t]) for t in starts) <= 30
+
+
+# ---- fallback on rate limit (guide 4.3 / FR-13) ---------------------------------------------------
+def test_calls_beyond_the_primary_rate_limit_go_to_the_fallback() -> None:
+    """Primary allows 2 requests a minute; 10 parallel calls: 2 on the primary, 8 on the fallback, no waiting."""
+    gw, client = _gw([_cfg("a", rpm=2), _cfg("b")], ["a", "b"], {})
+
+    async def go():
+        return await asyncio.gather(*(gw.complete("plan", "s", "u", 100, RequestBudget(cap_usd=1.0)) for _ in range(10)))
+
+    results = asyncio.run(go())
+    assert [r.model_id for r in results].count("a") == 2
+    assert [r.model_id for r in results].count("b") == 8
+    assert gw.diverted["a"] == 8
+
+
+def test_short_waits_stay_on_the_primary() -> None:
+    """If the primary frees up within rate_limit_max_wait_s, the call waits for it instead of falling back."""
+    gw, client = _gw([_cfg("a", rpm=1), _cfg("b")], ["a", "b"], {})
+    gw.policy = RetryPolicy(rate_limit_max_wait_s=120.0)
+    budget = RequestBudget(cap_usd=1.0)
+    limiter = gw.limiters["a"]
+    assert limiter.estimated_wait(100) == 0
+    asyncio.run(gw.complete("plan", "s", "u", 100, budget))
+    assert 0 < limiter.estimated_wait(100) <= 60  # next slot within the minute, so it would wait
+    assert gw.diverted["a"] == 0 and client.calls == ["a"]
+
+
+def test_every_model_at_its_limit_past_the_deadline_fails_fast_with_429() -> None:
+    import time
+
+    from compliance_planner.llm.gateway import AllModelsRateLimited
+
+    gw, client = _gw([_cfg("a", rpm=1), _cfg("b", rpm=1)], ["a", "b"], {})
+    for _ in range(2):  # use up both models' minute
+        asyncio.run(gw.complete("plan", "s", "u", 100, RequestBudget(cap_usd=1.0)))
+    started = time.monotonic()
+    with pytest.raises(AllModelsRateLimited) as info:
+        asyncio.run(gw.complete("plan", "s", "u", 100, RequestBudget(cap_usd=1.0, deadline=time.monotonic() + 2)))
+    assert time.monotonic() - started < 1  # refused up front, not after waiting
+    assert isinstance(info.value, LLMRateLimited) and info.value.retry_after > 2
+    assert len(client.calls) == 2  # no provider call was made
+    assert gw.meter.reserved_usd == pytest.approx(0.0)

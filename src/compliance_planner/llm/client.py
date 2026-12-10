@@ -159,6 +159,7 @@ class LLMClient:
             ],
             "max_tokens": max_tokens,
             **cfg.sampling(),
+            **cfg.extra_body,
         }
         return f"{cfg.base_url}/chat/completions", headers, payload
 
@@ -177,5 +178,6 @@ class LLMClient:
             "messages": [{"role": "user", "content": user_prompt}],
             "max_tokens": max_tokens,
             **cfg.sampling(),
+            **cfg.extra_body,
         }
         return f"{cfg.base_url}/messages", headers, payload

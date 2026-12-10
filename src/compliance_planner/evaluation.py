@@ -376,6 +376,7 @@ async def evaluate_load(planner: Planner, gateway, scenarios: list[Scenario], co
             "latency_p95_s": round(_percentile(lat, 0.95) / 1000, 1) if lat else None,
             "chains": gateway.chains["plan"],
             "calls_served_by_fallback": served_by_fallback,
+            "calls_diverted_at_rate_limit": {m: n for m, n in gateway.diverted.items() if n},
             "models": models_summary,
             "rate_limits_respected": all(v["max_requests_in_any_60s"] <= v["rpm_limit"] for v in models_summary.values()),
             # The meter's totals must equal the sum over every recorded call, including the calls of
