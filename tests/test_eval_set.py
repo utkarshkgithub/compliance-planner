@@ -41,3 +41,19 @@ def test_max_in_window_counts_the_busiest_minute() -> None:
 
     assert max_in_window([0, 10, 59.9, 60, 61, 200]) == 4  # 10, 59.9, 60 and 61 fall within 60 s
     assert max_in_window([]) == 0
+
+
+def test_failed_scenario_is_scored_zero_not_fatal():
+    import asyncio
+
+    from compliance_planner import evaluation as ev
+
+    class Boom:
+        async def run(self, scenario, max_cost_usd):
+            raise RuntimeError("deadline")
+
+    scenarios = load_scenarios(pathlib.Path("eval/scenarios.jsonl"), {"s01", "s19"})
+    report = asyncio.run(ev.evaluate_end_to_end(Boom(), None, None, None, scenarios, 0.1))
+    assert report["summary"]["failed"] == ["s01", "s19"]
+    assert report["summary"]["accuracy_pct"] == 0
+    assert all(r["error"] == "RuntimeError: deadline" for r in report["rows"])

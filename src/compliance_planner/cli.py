@@ -63,6 +63,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
             planner = build_planner(s, llm, use_cache=False)  # every scenario must really run
             queries = await ev.queries_for(planner, scenarios, pathlib.Path("data/eval/queries.json"))
             report = {"label": args.label, "retrieval": ev.evaluate_retrieval(planner, scenarios, queries)}
+            report["models_by_step"] = planner.chains
             if not args.retrieval_only:
                 models = {m.id: m for m in load_models_config(s.models_config_path)}
                 judge_id = os.getenv("JUDGE_MODEL_ID") or s.model_id or next(iter(models))
@@ -72,7 +73,8 @@ def cmd_eval(args: argparse.Namespace) -> None:
                     nonlocal done
                     done += 1
                     print(f"  [{done}/{len(scenarios)}] {row['id']} coverage={row['key_point_coverage']:.2f} "
-                          f"latency={row['latency_ms'] / 1000:.0f}s", flush=True)
+                          f"latency={row['latency_ms'] / 1000:.0f}s"
+                          + (f" FAILED {row['error']}" if row.get('error') else ""), flush=True)
 
                 report["end_to_end"] = await ev.evaluate_end_to_end(
                     planner, llm, models[judge_id], manifest, scenarios, s.default_max_cost_usd, on_row=progress

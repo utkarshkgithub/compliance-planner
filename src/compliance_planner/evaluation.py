@@ -146,15 +146,17 @@ def _render_answer(r: PlanResponse) -> str:
 
 
 async def _judge(llm: LLMClient, judge: ModelConfig, system: str, user: str, n: int, key: str) -> tuple[list[bool], float]:
-    for _ in range(2):
+    text = ""
+    for _ in range(3):
         resp = await llm.complete(judge, system, user, max_tokens=4096)
+        text = resp.text
         try:
-            verdicts = {int(v["id"]): bool(v[key]) for v in _Verdicts.model_validate(extract_json_object(resp.text)).results}
+            verdicts = {int(v["id"]): bool(v[key]) for v in _Verdicts.model_validate(extract_json_object(text)).results}
             if all(i in verdicts for i in range(1, n + 1)):
                 return [verdicts[i] for i in range(1, n + 1)], resp.cost_usd
         except (ValueError, KeyError, TypeError):
             pass
-    raise RuntimeError(f"judge {judge.id} did not return a verdict for all {n} items")
+    raise RuntimeError(f"judge {judge.id} did not return a verdict for all {n} items; last output: {text[:300]!r}")
 
 
 async def evaluate_end_to_end(
@@ -168,7 +170,14 @@ async def evaluate_end_to_end(
 ) -> dict:
     rows = []
     for s in scenarios:
-        result: PlanResult = await planner.run(s.scenario, max_cost_usd)
+        try:
+            result: PlanResult = await planner.run(s.scenario, max_cost_usd)
+        except Exception as exc:  # a failed answer scores 0 and is reported; it must not end the run
+            row = _failed_row(s, exc)
+            rows.append(row)
+            if on_row:
+                on_row(row)
+            continue
         r = result.response
 
         # key points and forbidden statements (judge, one call): statements 1..k are the key
@@ -223,26 +232,29 @@ async def evaluate_end_to_end(
             "latency_ms": r.usage.latency_ms,
             "answer": r.model_dump(),
             "dropped": result.dropped,
+            "error": None,
         }
         rows.append(row)
         if on_row:
             on_row(row)
 
+    all_rows, rows = rows, [r for r in rows if r["error"] is None]  # rows = answered scenarios
     draft = sum(r["draft_claims"] for r in rows)
     final = sum(r["final_claims"] for r in rows)
     lat = [r["latency_ms"] / 1000 for r in rows]
-    accuracy = statistics.mean(r["accuracy"] for r in rows)
+    accuracy = statistics.mean(r["accuracy"] for r in all_rows)  # failures count as 0
     halluc = sum(r["unsupported_final_claims"] for r in rows) / final if final else 0.0
-    tuned = [r for r in rows if "holdout" not in r["tags"]]
-    held = [r for r in rows if "holdout" in r["tags"]]
+    tuned = [r for r in all_rows if "holdout" not in r["tags"]]
+    held = [r for r in all_rows if "holdout" in r["tags"]]
     summary = {
-        "scenarios": len(rows),
+        "scenarios": len(all_rows),
+        "failed": [r["id"] for r in all_rows if r["error"] is not None],
         # quality = accuracy x (1 - hallucination rate): one number for comparing runs / model choices
         "quality": round(accuracy * (1 - halluc), 3),
-        "accuracy_pct": _pct([r["accuracy"] for r in rows]),
+        "accuracy_pct": _pct([r["accuracy"] for r in all_rows]),
         "accuracy_tuning_set_pct": _pct([r["accuracy"] for r in tuned]),
         "accuracy_holdout_pct": _pct([r["accuracy"] for r in held]),
-        "key_point_coverage_pct": _pct([r["key_point_coverage"] for r in rows]),
+        "key_point_coverage_pct": _pct([r["key_point_coverage"] for r in all_rows]),
         "forbidden_statements_made": sum(len(r["forbidden_stated"]) for r in rows),
         "hallucination_rate_pct": round(100 * halluc, 1) if final else None,
         "pre_verification_unsupported_pct": round(
@@ -263,13 +275,27 @@ async def evaluate_end_to_end(
         "not_allowed_detection_pct": _pct([r["not_allowed_detected"] for r in rows if r["not_allowed_detected"] is not None]),
         "open_question_detection_pct": _pct([r["open_question_detected"] for r in rows if r["open_question_detected"] is not None]),
         "stale_citation_scenarios": sum(1 for r in rows if r["stale_citations"]),
-        "cost_per_answer_usd": round(statistics.mean(r["cost_usd"] for r in rows), 6),
-        "avg_input_tokens": int(statistics.mean(r["input_tokens"] for r in rows)),
-        "avg_output_tokens": int(statistics.mean(r["output_tokens"] for r in rows)),
-        "latency_p50_s": round(_percentile(lat, 0.5), 1),
-        "latency_p95_s": round(_percentile(lat, 0.95), 1),
+        "cost_per_answer_usd": round(statistics.mean(r["cost_usd"] for r in rows), 6) if rows else None,
+        "avg_input_tokens": int(statistics.mean(r["input_tokens"] for r in rows)) if rows else None,
+        "avg_output_tokens": int(statistics.mean(r["output_tokens"] for r in rows)) if rows else None,
+        "latency_p50_s": round(_percentile(lat, 0.5), 1) if lat else None,
+        "latency_p95_s": round(_percentile(lat, 0.95), 1) if lat else None,
     }
-    return {"summary": summary, "rows": rows}
+    return {"summary": summary, "rows": all_rows}
+
+
+def _failed_row(s: Scenario, exc: Exception) -> dict:
+    return {
+        "id": s.id,
+        "tags": list(s.tags),
+        "key_point_coverage": 0.0,
+        "accuracy": 0.0,
+        "key_points_missed": [k["point"] for k in s.key_points],
+        "forbidden_stated": [],
+        "citation_recall": None,
+        "latency_ms": 0,
+        "error": f"{type(exc).__name__}: {exc}",
+    }
 
 
 def run_dir(root: pathlib.Path, label: str) -> pathlib.Path:

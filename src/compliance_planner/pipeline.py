@@ -128,6 +128,7 @@ class Planner:
         self._index = index
         self._manifest = manifest
         self._gateway = gateway
+        self.chains = {s: list(gateway.chains[s]) for s in STEPS}  # model chain per step, for reports
         self._allowed_docs = {d for d in manifest.docs if manifest.in_force(d)}
         self._cache = cache
         self.config_fingerprint = fingerprint(
