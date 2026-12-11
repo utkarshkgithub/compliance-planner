@@ -19,6 +19,17 @@ from compliance_planner.precedence import load_manifest
 from compliance_planner.service import build_planner, effective_cap, retry_policy
 
 
+def resolve_judge(arg: str | None, model_ids: list[str], models_path: pathlib.Path) -> str:
+    """The judge must be named explicitly: a silent default would be the first (cheapest) model,
+    grading answers it helped write, and runs judged by different models are not comparable."""
+    judge_id = arg or os.getenv("JUDGE_MODEL_ID")
+    if not judge_id:
+        raise SystemExit("no judge model: set JUDGE_MODEL_ID or pass --judge <model id from models.yaml>")
+    if judge_id not in model_ids:
+        raise SystemExit(f"judge model {judge_id!r} is not in {models_path} ({sorted(model_ids)})")
+    return judge_id
+
+
 def cmd_ingest(_args: argparse.Namespace) -> None:
     s = load_settings()
     manifest = load_manifest(s.manifest_path)
@@ -55,6 +66,8 @@ def cmd_eval(args: argparse.Namespace) -> None:
     from compliance_planner import evaluation as ev
 
     s = load_settings()
+    models = {m.id: m for m in load_models_config(s.models_config_path)}
+    judge_id = None if args.retrieval_only else resolve_judge(args.judge, list(models), s.models_config_path)
     manifest = load_manifest(s.manifest_path, as_of_date=s.as_of_date)
     scenarios = ev.load_scenarios(pathlib.Path(args.scenarios), set(args.ids.split(",")) if args.ids else None)
     if args.resume:
@@ -72,8 +85,6 @@ def cmd_eval(args: argparse.Namespace) -> None:
             report = {"label": args.label, "retrieval": ev.evaluate_retrieval(planner, scenarios, queries)}
             report["models_by_step"] = planner.chains
             if not args.retrieval_only:
-                models = {m.id: m for m in load_models_config(s.models_config_path)}
-                judge_id = os.getenv("JUDGE_MODEL_ID") or s.model_id or next(iter(models))
 
                 done = len(done_rows)
 
@@ -179,9 +190,7 @@ def cmd_optimize(args: argparse.Namespace) -> None:
 
     models = load_models_config(s.models_config_path)
     by_id = {m.id: m for m in models}
-    judge_id = args.judge or os.getenv("JUDGE_MODEL_ID") or s.model_id or models[0].id
-    if judge_id not in by_id:
-        raise ValueError(f"judge model {judge_id!r} not found in {s.models_config_path}")
+    judge_id = resolve_judge(args.judge, list(by_id), s.models_config_path)
     exclude = {x.strip() for x in args.exclude.split(",") if x.strip()} if args.exclude else set()
     if any(m.id not in exclude | {judge_id} for m in models):
         exclude.add(judge_id)  # the judge does not grade its own answers, unless it is the only model
@@ -218,12 +227,13 @@ def cmd_optimize(args: argparse.Namespace) -> None:
     outcome = asyncio.run(go())
     selected_path = pathlib.Path(args.selected_out) if args.selected_out else s.selected_config_path
     report_path = pathlib.Path(args.report_out)
-    write_selected_yaml(selected_path, outcome, args.min_quality)
+    write_selected_yaml(selected_path, outcome, args.min_quality, judge_model=judge_id)
     write_optimize_csv(report_path, outcome)
 
     print(
         json.dumps(
             {
+                "judge_model": judge_id,
                 "selected_steps": outcome.selected_steps,
                 "fallbacks": outcome.fallbacks,
                 "met_min_quality": outcome.met_min_quality,
@@ -239,6 +249,27 @@ def cmd_optimize(args: argparse.Namespace) -> None:
         logging.getLogger(__name__).warning(
             "no combination reached min_quality=%.3f; wrote best effort to %s", args.min_quality, selected_path
         )
+
+
+def cmd_judge_sample(args: argparse.Namespace) -> None:
+    from compliance_planner import judge_check
+
+    report = pathlib.Path(args.report)
+    items = judge_check.sample_verdicts(report, pathlib.Path(args.scenarios), args.n, args.seed)
+    if not items:
+        raise SystemExit(f"no judged key points in {report}")
+    out = pathlib.Path(args.out)
+    judge_check.write_worksheet(items, out, report)
+    print(f"{len(items)} items ({sum(not i['judge_covered'] for i in items)} judged missed) -> {out}/worksheet.md; "
+          f"fill {out}/labels.csv, then run judge-agreement --dir {out}")
+
+
+def cmd_judge_agreement(args: argparse.Namespace) -> None:
+    from compliance_planner import judge_check
+
+    result = judge_check.agreement(pathlib.Path(args.dir))
+    (pathlib.Path(args.dir) / "agreement.json").write_text(json.dumps(result, indent=2))
+    print(json.dumps(result, indent=2))
 
 
 def main() -> None:
@@ -259,6 +290,7 @@ def main() -> None:
     ev.add_argument("--label", default="run", help="name for the report directory")
     ev.add_argument("--retrieval-only", action="store_true", help="only score retrieval (no answer generation)")
     ev.add_argument("--resume", metavar="REPORT_DIR", help="continue a stopped run in this report directory")
+    ev.add_argument("--judge", default=None, help="judge model id from models.yaml (default: JUDGE_MODEL_ID)")
     ev.set_defaults(func=cmd_eval)
     cb = sub.add_parser("cache-bench", help="measure the response cache with real pipeline runs")
     cb.add_argument("--scenarios", default="eval/scenarios.jsonl")
@@ -278,6 +310,16 @@ def main() -> None:
     lb.add_argument("--request-timeout-s", type=float, default=None, help="override REQUEST_TIMEOUT_S")
     lb.add_argument("--label", default="run")
     lb.set_defaults(func=cmd_load_bench)
+    js = sub.add_parser("judge-sample", help="sample the judge's key-point verdicts from a run for blind human labelling")
+    js.add_argument("--report", required=True, help="eval report directory (reports/eval/<run>)")
+    js.add_argument("--scenarios", default="eval/scenarios.jsonl")
+    js.add_argument("--n", type=int, default=20, help="number of key points to sample (half judged missed)")
+    js.add_argument("--seed", type=int, default=7)
+    js.add_argument("--out", default="eval/judge-check", help="folder for worksheet.md, labels.csv and key.json")
+    js.set_defaults(func=cmd_judge_sample)
+    ja = sub.add_parser("judge-agreement", help="compare filled human labels with the judge's verdicts")
+    ja.add_argument("--dir", default="eval/judge-check")
+    ja.set_defaults(func=cmd_judge_agreement)
     opt = sub.add_parser("optimize", help="search per-step models under a budget and write config/selected.yaml")
     opt.add_argument("--eval", default="eval/scenarios.jsonl", help="path to evaluation scenarios")
     opt.add_argument("--ids", default=None, help="optional comma-separated scenario ids")
@@ -285,7 +327,7 @@ def main() -> None:
     opt.add_argument("--budget-usd", type=float, default=5.0, help="maximum USD spend for the search")
     opt.add_argument("--sample-size", type=int, default=6, help="pilot scenarios before full confirmation (0 = full)")
     opt.add_argument("--concurrency", type=int, default=4, help="concurrent eval scenarios per trial")
-    opt.add_argument("--judge", default=None, help="judge model id (defaults to JUDGE_MODEL_ID)")
+    opt.add_argument("--judge", default=None, help="judge model id from models.yaml (default: JUDGE_MODEL_ID; required)")
     opt.add_argument("--exclude", default=None, help="comma-separated model ids to exclude from candidates")
     opt.add_argument("--selected-out", default=None, help="output path for selected YAML (default: SELECTED_CONFIG)")
     opt.add_argument("--report-out", default="reports/optimize.csv", help="output path for CSV report")

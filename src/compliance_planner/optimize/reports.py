@@ -59,8 +59,13 @@ def to_trial(
     )
 
 
-def write_selected_yaml(path: pathlib.Path, outcome: OptimizeOutcome, min_quality: float) -> None:
-    """Persist the chosen per-step models, fallback chains, and winner metrics to YAML."""
+def write_selected_yaml(
+    path: pathlib.Path, outcome: OptimizeOutcome, min_quality: float, judge_model: str | None = None
+) -> None:
+    """Persist the chosen per-step models, fallback chains, and winner metrics to YAML.
+
+    The judge is recorded with the metrics: a quality score means nothing without the model that gave it.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     alias = {"decompose": "understand", "plan": "draft", "verify": "verify"}
     payload: dict = {
@@ -73,6 +78,7 @@ def write_selected_yaml(path: pathlib.Path, outcome: OptimizeOutcome, min_qualit
     if outcome.winner is not None:
         w = outcome.winner
         payload["metrics"] = {
+            "judge_model": judge_model,
             "stage": w.stage,
             "quality": w.quality,
             "accuracy": w.accuracy,

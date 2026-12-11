@@ -322,3 +322,18 @@ def test_budget_out_before_full_confirmation_is_marked_unmet() -> None:
     assert outcome.budget_exhausted is True
     assert outcome.winner is not None and outcome.winner.stage == "pilot"
     assert outcome.met_min_quality is False
+
+
+def test_selected_yaml_records_the_judge(tmp_path: pathlib.Path) -> None:
+    import yaml
+
+    from compliance_planner.optimize import OptimizeOutcome
+
+    w = TrialResult("full", {"decompose": "a", "plan": "b", "verify": "a"}, 0.85, 0.85, 0.0, 0.01, 1, 2, 29, 0.3, True)
+    outcome = OptimizeOutcome(
+        selected_steps=dict(w.steps), fallbacks={s: [] for s in STEPS}, winner=w, met_min_quality=True,
+        total_search_cost_usd=0.3, budget_exhausted=False, trials=[w],
+    )
+    path = tmp_path / "selected.yaml"
+    write_selected_yaml(path, outcome, 0.8, judge_model="grader")
+    assert yaml.safe_load(path.read_text())["metrics"]["judge_model"] == "grader"

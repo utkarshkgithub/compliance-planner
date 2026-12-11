@@ -285,6 +285,8 @@ uv run python -m compliance_planner.cli optimize --eval eval/scenarios.jsonl --m
 uv run python -m compliance_planner.cli eval --retrieval-only    # minutes, retrieval only
 uv run python -m compliance_planner.cli eval --label my-run      # full end-to-end, judged
 uv run python -m compliance_planner.cli eval --ids s03,s09       # a subset
+uv run python -m compliance_planner.cli judge-sample --report reports/eval/<run>   # 20 verdicts to check by hand
+uv run python -m compliance_planner.cli judge-agreement                             # after filling labels.csv
 
 # 6. Tests (no model or network needed)
 uv run pytest
@@ -310,7 +312,7 @@ models:
     sampling: {temperature: 0.6, top_p: 0.95, seed: 42}   # optional; unset values are not sent
 ```
 
-The first model is used for every step unless `MODEL_ID` is set. `JUDGE_MODEL_ID` selects the benchmark judge. To point at a different file, set `MODELS_CONFIG`.
+The first model is used for every step unless `MODEL_ID` is set. `JUDGE_MODEL_ID` (or `--judge`) names the model that scores answers in `eval` and `optimize`. It is required, so every reported number has a known, fixed judge; `optimize` never uses it as a candidate and records it in `selected.yaml`. To point at a different file, set `MODELS_CONFIG`.
 
 **Environment variables.** These are listed in `.env.example`:
 
