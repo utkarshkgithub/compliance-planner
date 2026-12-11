@@ -25,13 +25,13 @@ The project is built incrementally. Each change is measured against a fixed benc
 | Footnote handling (prior wording of amended clauses) | Done | Layout-based, replaces a regex; see D10 |
 | Response cache for repeated scenarios | Done | Exact match, config-fingerprinted, single-flight; see D11 |
 | `POST /v1/plan` with spec'd JSON and error envelope | Done | |
-| Evaluation set (23 scenarios) and benchmark harness | Done | See [Benchmarks](#benchmarks) |
+| Evaluation set (29 scenarios, 5 held out) and benchmark harness | Done | See [Benchmarks](#benchmarks) |
 | Clause-aware chunking | **Next, decision pending** | Current chunker is measurably weak; see [Open decisions](#open-decisions) |
 | Model gateway: per-model rate limits, retries, fallback chains (on error, rate limit and timeout), request deadline, strict budget caps | Done | Every pipeline call goes through it; load- and failure-tested with real models (see [Parallel load and provider failure](#parallel-load-and-provider-failure)) |
 | Several models from different hosts | Done | Self-hosted `qwen3:8b` plus two hosted OpenAI-compatible endpoints (Qwen3.5-9B, Gemma-4-E4B) |
 | Per-step model selection (`optimize`) | Done | Budgeted search over step combinations writes `config/selected.yaml` and `reports/optimize.csv` |
 | Python client library | Done | `pip install ./client`; sync and async (`compliance_planner_client`), typed models/exceptions, retries |
-| Docker | Not started | `Dockerfile` / `docker-compose.yml` are stale (still reference a removed Neo4j service) |
+| Docker | Done | `docker compose up --build` builds the index into the image and serves the API; verified with and without API keys |
 
 ---
 
@@ -219,7 +219,7 @@ Raw rows: `reports/eval/20261210-135607-nv-baseline-lightning/`, `reports/eval/2
 
 ### Model search (`optimize`)
 
-`optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5` over the five candidates in `config/models.yaml` (the judge, Nemotron 3.5 Super, is excluded from the candidates). Candidates are sorted by blended price; the search starts with the cheapest model on every step, binary-searches the draft model upward, then upgrades decompose and verify one step at a time. Each candidate is screened on 6 non-holdout scenarios, and only the best are run on all 29. Only a pass on all 29 counts as meeting the bar. Every call, judge calls included, is reserved against the search budget before it is made.
+`optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5` over the five candidates in `config/models.yaml` (the judge, Nemotron 3.5 Super, is excluded from the candidates). Candidates are sorted by blended price; the search starts with the cheapest model on every step, binary-searches the draft model upward, then upgrades decompose and verify one step at a time. Holdout scenarios are never used in the search: each candidate is screened on 6 of the 24 tuning scenarios, and only the best are run on all 24. Only a pass on all 24 counts as meeting the bar. The figures below come from an earlier search that confirmed on all 29; they are replaced when the current search finishes. Every call, judge calls included, is reserved against the search budget before it is made.
 
 | Stage | Understand | Draft | Verify | Quality | Hallucination | $ / answer | p50 / p95 |
 |---|---|---|---|---|---|---|---|
@@ -260,6 +260,24 @@ It will be kept only if source recall and accuracy improve on this benchmark.
 ---
 
 ## Running it
+
+### With Docker
+
+```bash
+cp .env.example .env                 # add the keys named by api_key_env in config/models.yaml
+docker compose up --build            # builds the index at image build; serves http://localhost:8000
+curl -s localhost:8000/health
+curl -s localhost:8000/v1/plan -H 'Content-Type: application/json' \
+  -d '{"scenario": "A fintech app wants to place orders for users via a broker API using one shared key."}'
+
+# Optimize and evaluate inside the container (config/ and reports/ are mounted from the host)
+docker compose run --rm api python -m compliance_planner.cli optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5
+docker compose run --rm api python -m compliance_planner.cli eval --label my-run
+```
+
+`config/models.yaml` is mounted into the container, so editing it (or re-running `optimize`) takes effect on the next start without a rebuild. The service starts without any key; a request then fails with an error naming the missing variable.
+
+### Without Docker
 
 Requirements: Python 3.13, [uv](https://docs.astral.sh/uv/), `tesseract-ocr` (optional; used for text that exists only as images), and any OpenAI-compatible or Anthropic chat model.
 

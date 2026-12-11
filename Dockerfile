@@ -2,8 +2,10 @@ FROM python:3.13-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr && rm -rf /var/lib/apt/lists/*
 
+ARG EMBEDDING_MODEL=BAAI/bge-base-en-v1.5
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    EMBEDDING_MODEL=${EMBEDDING_MODEL} \
     FASTEMBED_CACHE_PATH=/app/.fastembed_cache \
     DOCUMENTS_DIR=/app/documents \
     INDEX_DIR=/app/data/index \
@@ -12,7 +14,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-RUN python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='BAAI/bge-base-en-v1.5', cache_dir='/app/.fastembed_cache')"
+RUN python -c "import os; from fastembed import TextEmbedding; TextEmbedding(model_name=os.environ['EMBEDDING_MODEL'], cache_dir='/app/.fastembed_cache')"
 
 COPY pyproject.toml README.md ./
 COPY src ./src
@@ -20,6 +22,7 @@ RUN pip install --no-cache-dir --no-deps .
 
 COPY config ./config
 COPY documents ./documents
+COPY eval ./eval
 RUN python -m compliance_planner.cli ingest
 
 EXPOSE 8000

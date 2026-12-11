@@ -12,3 +12,5 @@ reports
 client/build
 client/.pytest_cache
 client/src/*.egg-info
+config/*.local.yaml
+docs

@@ -11,6 +11,9 @@ services:
       INDEX_DIR: /app/data/index
       MODELS_CONFIG: /app/config/models.yaml
       FASTEMBED_CACHE_PATH: /app/.fastembed_cache
+    volumes:
+      - ./config:/app/config
+      - ./reports:/app/reports
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
