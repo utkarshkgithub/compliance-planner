@@ -1,0 +1,29 @@
+{"id": "s01", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 15997}
+{"id": "s02", "gold_recall": 0.25, "missed": ["05_NSE_2025-07-22_Annexure-I_Operational-Modalities.pdf", "09_NSE_2025-11-03_Retail-Algo-FAQ.pdf", "03_NSE_2025-05-05_Implementation-Standards.pdf"], "sources": 12, "source_chars": 12016}
+{"id": "s03", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 14242}
+{"id": "s04", "gold_recall": 0.5, "missed": ["05_NSE_2025-07-22_Annexure-I_Operational-Modalities.pdf", "11_NSE_2026-04-30_Trading-Software-Circular.pdf"], "sources": 12, "source_chars": 12749}
+{"id": "s05", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 10448}
+{"id": "s06", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 10827}
+{"id": "s07", "gold_recall": 0.6666666666666666, "missed": ["03_NSE_2025-05-05_Implementation-Standards.pdf"], "sources": 12, "source_chars": 12931}
+{"id": "s08", "gold_recall": 0.6666666666666666, "missed": ["01_SEBI_2025-02-04_Retail-Algo-Framework.pdf"], "sources": 12, "source_chars": 12608}
+{"id": "s09", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 9306}
+{"id": "s10", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 12921}
+{"id": "s11", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 10090}
+{"id": "s12", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 7477}
+{"id": "s13", "gold_recall": 0.6666666666666666, "missed": ["01_SEBI_2025-02-04_Retail-Algo-Framework.pdf"], "sources": 12, "source_chars": 12750}
+{"id": "s14", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 9589}
+{"id": "s15", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 12238}
+{"id": "s16", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 10251}
+{"id": "s17", "gold_recall": 0.5, "missed": ["11_NSE_2026-04-30_Trading-Software-Circular.pdf"], "sources": 12, "source_chars": 11508}
+{"id": "s18", "gold_recall": 0.5, "missed": ["05_NSE_2025-07-22_Annexure-I_Operational-Modalities.pdf"], "sources": 12, "source_chars": 13970}
+{"id": "s19", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 6755}
+{"id": "s20", "gold_recall": null, "missed": [], "sources": 12, "source_chars": 14696}
+{"id": "s21", "gold_recall": 0.6666666666666666, "missed": ["05_NSE_2025-07-22_Annexure-I_Operational-Modalities.pdf"], "sources": 12, "source_chars": 12145}
+{"id": "s22", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 14113}
+{"id": "s23", "gold_recall": 0.5, "missed": ["11_NSE_2026-04-30_Trading-Software-Circular.pdf"], "sources": 12, "source_chars": 10958}
+{"id": "s24", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 11115}
+{"id": "s25", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 12173}
+{"id": "s26", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 15717}
+{"id": "s27", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 11299}
+{"id": "s28", "gold_recall": 1.0, "missed": [], "sources": 12, "source_chars": 13741}
+{"id": "s29", "gold_recall": 0.0, "missed": ["05_NSE_2025-07-22_Annexure-I_Operational-Modalities.pdf", "01_SEBI_2025-02-04_Retail-Algo-Framework.pdf"], "sources": 12, "source_chars": 12055}

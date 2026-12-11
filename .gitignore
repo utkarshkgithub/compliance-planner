@@ -25,6 +25,15 @@ reports/eval/*
 !reports/eval/20261210-103845-rl-after-load/
 !reports/eval/20261210-135607-nv-baseline-lightning/
 !reports/eval/20261210-215343-nv-draft-ultra/
+!reports/eval/20261211-194714-final-qwen-ultra-nano/
+!reports/eval/20261211-220416-final-norerank-run2/
+!reports/eval/20261211-220416-final-norerank-run3/
+!reports/eval/20261211-220417-final-norerank-12sources/
+!reports/eval/20261211-221431-final-rerank12-b/
+!reports/eval/20261211-221431-final-rerank18-b/
+!reports/eval/20261211-224651-final-rerank12-c/
+!reports/eval/20261211-224651-final-rerank18-c/
+!reports/eval/20261211-231907-final-rerank18-c-s29-rerun/
 reports/eval/*/*.partial.jsonl
 # Built or downloaded at ingest / image build
 data/index/

@@ -1,0 +1,15 @@
+stage,understand,draft,verify,quality,accuracy,hallucination_rate,cost_per_answer_usd,p50_ms,p95_ms,scenarios_run,search_cost_usd,passed,selected
+pilot,nemotron-nano,nemotron-nano,nemotron-nano,0.546,0.558,0.021,0.000999,28100,43400,6,0.008206,False,False
+pilot,nemotron-nano,gpt-oss-120b,nemotron-nano,0.278,0.278,0.0,0.004535,20700,140900,6,0.010113,False,False
+pilot,nemotron-nano,nemotron-ultra,nemotron-nano,0.581,0.581,0.0,0.009815,88400,95100,6,0.061571,False,False
+pilot,nemotron-nano,qwen3.8-27b,nemotron-nano,0.181,0.181,0.0,0.011335,16000,245700,6,0.023479,False,False
+pilot,gpt-oss-20b,nemotron-ultra,nemotron-nano,0.461,0.461,0.0,0.009273,80700,116200,6,0.068398,False,False
+pilot,gpt-oss-120b,nemotron-ultra,nemotron-nano,0.558,0.558,0.0,0.010059,86200,139200,6,0.063274,False,False
+pilot,nemotron-ultra,nemotron-ultra,nemotron-nano,0.606,0.606,0.0,0.011266,90300,119300,6,0.070603,False,False
+pilot,qwen3.8-27b,nemotron-ultra,nemotron-nano,0.686,0.697,0.017,0.010214,77300,100800,6,0.064202,False,False
+pilot,nemotron-nano,nemotron-ultra,gpt-oss-20b,0.544,0.544,0.0,0.010244,42300,403600,6,0.06408,False,False
+pilot,nemotron-nano,nemotron-ultra,gpt-oss-120b,0.464,0.464,0.0,0.012313,129100,236000,6,0.076512,False,False
+pilot,nemotron-nano,nemotron-ultra,nemotron-ultra,0.71,0.725,0.02,0.010607,60900,90900,6,0.066284,False,False
+pilot,nemotron-nano,nemotron-ultra,qwen3.8-27b,0.635,0.647,0.019,0.013333,66100,245500,6,0.082568,False,False
+full,nemotron-nano,nemotron-ultra,nemotron-ultra,0.719,0.719,0.0,0.01151,68500,171100,24,0.28662,False,False
+full,qwen3.8-27b,nemotron-ultra,nemotron-nano,0.807,0.817,0.012,0.009826,56400,93100,24,0.246912,True,True

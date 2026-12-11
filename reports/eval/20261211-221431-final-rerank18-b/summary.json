@@ -1,0 +1,64 @@
+{
+  "label": "final-rerank18-b",
+  "retrieval": {
+    "source_recall_pct": 93.8,
+    "scenarios_full_recall": 24,
+    "scenarios_scored": 28,
+    "avg_sources": 18,
+    "avg_source_chars": 15436
+  },
+  "models_by_step": {
+    "decompose": [
+      "qwen3.8-27b",
+      "nemotron-nano",
+      "nemotron-ultra",
+      "gpt-oss-120b",
+      "gpt-oss-20b"
+    ],
+    "plan": [
+      "nemotron-ultra",
+      "nemotron-nano",
+      "gpt-oss-120b",
+      "qwen3.8-27b",
+      "gpt-oss-20b"
+    ],
+    "verify": [
+      "nemotron-nano",
+      "nemotron-ultra",
+      "qwen3.8-27b",
+      "gpt-oss-20b",
+      "gpt-oss-120b"
+    ]
+  },
+  "end_to_end": {
+    "scenarios": 29,
+    "failed": [],
+    "quality": 0.798,
+    "quality_unrounded": 0.797646228080499,
+    "accuracy_pct": 81.1,
+    "accuracy_tuning_set_pct": 83.5,
+    "accuracy_holdout_pct": 70.0,
+    "key_point_coverage_pct": 86.3,
+    "forbidden_statements_made": 4,
+    "hallucination_rate_pct": 1.7,
+    "pre_verification_unsupported_pct": 7.1,
+    "claims_moved_to_open_questions": 9,
+    "label_repairs": 21,
+    "citation_recall_pct": 83.9,
+    "not_allowed_detection_pct": 100,
+    "open_question_detection_pct": 100,
+    "stale_citation_scenarios": 0,
+    "cost_per_answer_usd": 0.01137,
+    "avg_input_tokens": 8899,
+    "avg_output_tokens": 2829,
+    "latency_p50_s": 60.3,
+    "latency_p95_s": 188.1
+  },
+  "judge_model": "nemotron-super",
+  "rerank": {
+    "model": "jina-reranker-v3.5",
+    "max_sources": 18,
+    "reranked": 29,
+    "fell_back": 0
+  }
+}
