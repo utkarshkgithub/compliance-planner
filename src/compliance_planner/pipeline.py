@@ -1,4 +1,4 @@
-"""decompose (LLM) -> retrieve (local) -> plan (LLM) -> verify (code quote check + LLM support check)."""
+"""decompose (LLM) -> retrieve (local, optional rerank) -> plan (LLM) -> verify (code quote check + LLM support check)."""
 
 import asyncio
 from dataclasses import dataclass

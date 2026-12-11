@@ -209,8 +209,6 @@ async def evaluate_end_to_end(
     sem = asyncio.Semaphore(max(1, concurrency))
 
     async def _judge_answer(s: Scenario, r: PlanResponse) -> tuple[list[bool], float, list[bool]]:
-        # key points and forbidden statements (judge, one call): statements 1..k are the key
-        # points, k+1.. the statements a correct answer must not make.
         def numbered(items: list[str]) -> str:
             return "\n".join(f"{i}. {t}" for i, t in enumerate(items, start=1))
 

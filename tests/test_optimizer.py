@@ -2,8 +2,6 @@ import asyncio
 import csv
 import pathlib
 
-import pytest
-
 from compliance_planner.evaluation import GoldCitation, Scenario
 from compliance_planner.llm import LLMResponse, ModelConfig
 from compliance_planner.llm.budget import BudgetExceeded

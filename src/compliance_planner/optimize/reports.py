@@ -33,7 +33,6 @@ def to_trial(
     search_cost_usd: float,
 ) -> TrialResult:
     summary = report["summary"]
-    rows = [r for r in report["rows"] if r.get("error") is None]
     halluc_pct = summary.get("hallucination_rate_pct")
     p50_s = summary.get("latency_p50_s") or 0.0
     p95_s = summary.get("latency_p95_s") or 0.0
