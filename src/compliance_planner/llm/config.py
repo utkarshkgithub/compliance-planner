@@ -27,6 +27,7 @@ class ModelConfig:
     # Optional provider-specific request fields, sent as-is (e.g. {"chat_template_kwargs":
     # {"enable_thinking": false}} to stop a reasoning model spending the output budget on thinking).
     extra_body: dict = field(default_factory=dict)
+    max_tokens_param: str = "max_tokens"
 
     def sampling(self) -> dict[str, float | int]:
         params = {"temperature": self.temperature, "top_p": self.top_p}
@@ -93,6 +94,7 @@ def load_models_config(path: str | pathlib.Path) -> list[ModelConfig]:
             top_p=_opt(sampling.get("top_p"), float),
             seed=_opt(sampling.get("seed"), int),
             extra_body=dict(entry.get("extra_body") or {}),
+            max_tokens_param=str(entry.get("max_tokens_param") or "max_tokens"),
         )
         if not all(math.isfinite(v) for v in (cfg.price_input_per_m, cfg.price_output_per_m, cfg.timeout_s)):
             raise ValueError(f"model {mid!r}: prices and timeout_s must be finite numbers")

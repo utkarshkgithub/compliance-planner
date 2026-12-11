@@ -230,3 +230,16 @@ def test_provider_error_body_is_not_put_in_the_error_message() -> None:
     with pytest.raises(LLMRequestError) as info:
         _run(handler, _cfg("openai"))
     assert "sk-" not in str(info.value)
+
+
+def test_max_tokens_parameter_name_comes_from_config() -> None:
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "x"}}], "usage": {}})
+
+    _run(handler, _cfg("openai", max_tokens_param="max_completion_tokens"))
+    assert "max_tokens" not in sent[0] and sent[0]["max_completion_tokens"] > 0

@@ -164,7 +164,7 @@ class LLMClient:
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "max_tokens": max_tokens,
+            cfg.max_tokens_param: max_tokens,
         }
         return f"{cfg.base_url}/chat/completions", headers, payload
 
