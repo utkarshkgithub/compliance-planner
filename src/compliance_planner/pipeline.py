@@ -68,9 +68,10 @@ in open_questions instead of guessing.
 3. Precedence: a superseding or amending document prevails over the document it amends; a FAQ \
 is lower authority than the circulars; regulations prevail over circulars. When sources conflict, \
 follow the prevailing one and say in "why" which document you relied on.
-4. plan: the concrete steps and conditions needed to do the scenario compliantly. Be complete: \
-one step for every requirement in the sources that applies (registration or empanelment of each \
-actor, technical controls, dates and deadlines, penalties), keeping specific numbers and dates.
+4. plan: the concrete steps and conditions needed to do the scenario compliantly. Put first the \
+requirements that decide this scenario: who must register or be empanelled and with whom, \
+eligibility criteria, thresholds, deadlines, amounts and penalties, each with the exact numbers \
+and dates from the sources. Then add the other requirements in the sources that apply.
 5. not_allowed: anything in the scenario the rules forbid, with the nearest allowed alternative.
 6. open_questions: points the sources do not settle, and why.
 
