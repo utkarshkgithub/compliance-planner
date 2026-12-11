@@ -197,14 +197,18 @@ class Planner:
         return [scenario, *decomposition.queries]
 
     def retrieve(self, queries: list[str]) -> list[Chunk]:
-        picked: dict[str, Chunk] = {}
-        for q in queries:
-            for c in self._index.search(q, self._allowed_docs, k=PER_QUERY_K):
-                picked.setdefault(c.id, c)
+        per_query = [self._index.search(q, self._allowed_docs, k=PER_QUERY_K) for q in queries]
+        hits: dict[str, Chunk] = {}
+        for rank in range(PER_QUERY_K):
+            for results in per_query:
+                if rank < len(results):
+                    hits.setdefault(results[rank].id, results[rank])
 
         # For every source from an amended document, pull the closest passage of each amending
         # document (if in force as of `manifest.as_of`) so the model sees both sides of the change.
-        for c in list(picked.values()):
+        picked: dict[str, Chunk] = {}
+        for c in hits.values():
+            picked.setdefault(c.id, c)
             for a in self._manifest.docs[c.doc].amended_by:
                 if a.by not in self._allowed_docs:
                     continue
