@@ -171,3 +171,27 @@ Replaying the baseline's rejected citations, 23 of 29 now pass. The 6 still reje
 **What I did.** A failed scenario is now scored 0, listed under `failed` and kept in the report, and the eval can raise the deadline with `REQUEST_TIMEOUT_S`. A test covers a run where every scenario fails. The compute credit ran out before the third attempt finished, so the comparison itself is still open.
 
 **What I learned.** A benchmark harness should be at least as fault-tolerant as the service it measures. Otherwise an hour of compute disappears into a single exception.
+
+### 20. First budgeted `optimize` run (NVIDIA catalog): reasoning models and the 0.80 bar
+
+**What happened.** Running `optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5` across five NVIDIA-hosted models (`nemotron-lightning`, `nemotron-nano`, `inkling-2-mini`, `nemotron-ultra`, `step-5-preview`, judged by `nemotron-super` with all models priced at commercial reference rates) evaluated 19 combinations (12 pilot, 7 full) for `$4.69` total without hitting the `$5.00` cap. No combination cleared `0.80`. The best full-eval configuration was `nemotron-ultra` (`understand`) + `nemotron-ultra` (`draft`) + `inkling-2-mini` (`verify`) at **quality `0.774`** (`78.7%` accuracy, `1.7%` hallucination rate, `$0.0126/answer`, `p50 86.2 s`).
+
+**Why.**
+- `step-5-preview` and `inkling-2-mini` ran with reasoning enabled by default and exhausted `max_tokens` thinking before emitting JSON (`char 0` empty content: `step-5-preview` scored `0/29` on `draft` and failed `9/29` on `decompose`; `inkling-2-mini` scored `0/6` on pilot `draft`).
+- Even with a 550B drafter (`nemotron-ultra`), the current page-bounded regex chunker's `89.9%` source recall caps accuracy below `0.80`.
+
+**Next.** Drop the models that cannot return structured JSON reliably (`step-5-preview`, `inkling-2-mini`) and introduce Groq-hosted reasoning models (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`) verified against the live API key, noting Groq's `8,000` TPM free-tier ceiling makes it usable for `understand`/`verify` while `nemotron-ultra` remains needed for 10k-token `draft` calls.
+
+**Follow-up.** After dropping those two models and adding `gpt-oss-20b`, `gpt-oss-120b` and `qwen3.8-27b`, the search passed: Nemotron Nano (understand) + Nemotron Ultra (draft) + Nemotron Nano (verify) reached quality 0.85 on all 29 scenarios (0.0% hallucination, $0.0102 per answer), after 13 combinations and $1.02 of the $5 budget (`reports/optimize.csv`, `config/selected.yaml`).
+
+### 21. A pilot pass could be reported as meeting the bar
+
+**What failed.** A review of the optimizer found that if a combination passed the 6-scenario pilot but every full-set confirmation failed, or the budget ran out first, that pilot result was written to `selected.yaml` with `met_min_quality: true`. Six scenarios are not evidence of 0.80.
+
+**What I did.** Only a pass on the full evaluation set now meets the bar. A pilot-only pass can still be the best effort when the budget runs out, but it is marked as not meeting the bar. Two tests cover both cases; both fail on the old code. The judge is also excluded from the candidates by default, so it never grades its own drafts.
+
+### 22. Another model set made the service refuse to start
+
+**What failed.** `selected.yaml` names the models the search chose. Anyone who replaces `models.yaml` with their own models, which is exactly how the service is meant to be used, would get a startup error, because the selection names models that no longer exist.
+
+**What I did.** A selection that names unknown models is now ignored with a warning, and the configured models are used until `optimize` is re-run. A malformed selection still fails with a clear error.

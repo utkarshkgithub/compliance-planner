@@ -204,25 +204,34 @@ Latency in these runs (p50 ~3–8 minutes) is dominated by deliberately low requ
 
 Raw rows: `reports/eval/20261210-023109-normal-load/`, `reports/eval/20261210-024808-timeout-fallback-load/`; the failing first attempts are kept in `…-022356-normal-load/`, `…-022759-normal-load/` and `…-023508-timeout-fallback-load/`.
 
-### Larger drafting model (incomplete)
+### Larger drafting model
 
-A comparison was started to test whether a larger drafting model raises accuracy: qwen3:8b for every step against Nemotron 3 Ultra (550B, hosted) for the plan step only, with decompose and verify on qwen3:8b in both runs. Nemotron 3.5 Super was chosen as an independent judge for both runs. GLM 5.3 Flash was tried first and dropped because the hosted endpoint never answered.
+Does a larger drafting model raise accuracy? Both runs use Nemotron 3.5 Lightning (30B, 3B active) for decompose and verify, all 29 scenarios, and Nemotron 3.5 Super as judge; only the plan model changes. Configs: `config/experiments/lightning-all-steps.yaml` and `config/experiments/ultra-draft.yaml` (they reference a `nemotron-lightning` entry; add it to `models.yaml` to re-run them).
 
-No result is reported. The runs were stopped when the compute credit ran out, before any of them finished all 29 scenarios. Two defects in the evaluation harness were found and fixed on the way:
+| Run | Quality | Accuracy | Holdout accuracy | Hallucination | Unsupported before verification | Citation recall | Forbidden statements | Failed | p50 / p95 latency |
+|---|---|---|---|---|---|---|---|---|---|
+| Lightning drafts | 0.61 | 62.5% | 60.0% | 2.0% | 20.7% | 69.4% | 4 | 1 (s17: no valid JSON) | 27 / 58 s |
+| Nemotron 3 Ultra (550B) drafts | **0.78** | **78.6%** | **83.3%** | **0.3%** | 7.7% | 79.3% | 2 | 1 (s13) | 116 / 200 s |
 
-- A judge call that returned no readable verdict ended the whole run. The judge now runs with reasoning disabled, has three attempts and reports its last output on failure.
-- A single scenario failure (here, the 300 s request deadline) ended the whole run. A failed scenario is now scored 0, listed under `failed` and counted in accuracy.
+The drafting model was the largest single lever measured: +16 points of accuracy, holdout included, and the share of draft claims the verifier had to reject fell from 21% to 8%. The cost is latency. These runs use a different judge and models from runs 1–3 and are not comparable with them. An earlier attempt on qwen3:8b could not finish; it exposed two harness defects, both fixed: one unreadable judge reply, or one scenario hitting the 300 s request deadline, ended the whole run. Failed scenarios are now scored 0 and listed under `failed`, and `eval --resume` continues a stopped run.
 
-The selected configs and judge are reproducible with `SELECTED_CONFIG`, `JUDGE_MODEL_ID` and `REQUEST_TIMEOUT_S`; each report now records the model chain per step.
+Raw rows: `reports/eval/20261210-135607-nv-baseline-lightning/`, `reports/eval/20261210-215343-nv-draft-ultra/`.
 
-A second attempt uses hosted models only: Nemotron 3.5 Lightning (30B, 3B active) stands in for qwen3:8b, which the hosted catalog does not offer. The configs are `config/experiments/lightning-all-steps.yaml` and `config/experiments/ultra-draft.yaml`, judged by Nemotron 3.5 Super. The Lightning baseline finished; the Ultra run was paused at 9 of 29 scenarios and is still to be run.
+### Model search (`optimize`)
 
-| Run (29 scenarios, Super judge) | Quality | Accuracy | Holdout accuracy | Hallucination | Citation recall | Forbidden statements | Failed | p50 latency |
-|---|---|---|---|---|---|---|---|---|
-| Lightning, every step | 0.61 | 62.5% | 60.0% | 2.0% | 69.4% | 4 | 1 (s17: no valid JSON for the plan) | 27 s |
-| Ultra drafts the plan | pending | | | | | | | |
+`optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5` over the five candidates in `config/models.yaml` (the judge, Nemotron 3.5 Super, is excluded from the candidates). Candidates are sorted by blended price; the search starts with the cheapest model on every step, binary-searches the draft model upward, then upgrades decompose and verify one step at a time. Each candidate is screened on 6 non-holdout scenarios, and only the best are run on all 29. Only a pass on all 29 counts as meeting the bar. Every call, judge calls included, is reserved against the search budget before it is made.
 
-These numbers use a different judge and model from runs 1–3 above and are not comparable with them.
+| Stage | Understand | Draft | Verify | Quality | Hallucination | $ / answer | p50 / p95 |
+|---|---|---|---|---|---|---|---|
+| pilot (6) | Nemotron Nano | Nemotron Nano | Nemotron Nano | 0.50 | 9.4% | 0.0010 | 27 / 41 s |
+| pilot (6) | Nemotron Nano | gpt-oss-120b | Nemotron Nano | 0.35 | 3.7% | 0.0046 | 107 / 134 s |
+| pilot (6) | gpt-oss-120b | Nemotron Ultra | Nemotron Nano | 0.66 | 0.0% | 0.0120 | 65 / 105 s |
+| pilot (6) | Nemotron Nano | Nemotron Ultra | Nemotron Nano | 0.80 | 1.6% | 0.0110 | 46 / 89 s |
+| **full (29)** | **Nemotron Nano** | **Nemotron Ultra** | **Nemotron Nano** | **0.85** | **0.0%** | **0.0102** | **46 / 92 s** |
+
+13 combinations were tried for $1.02 of the $5 budget; the full table is `reports/optimize.csv` and the choice is `config/selected.yaml`. Drafting is about 91% of the cost of an answer, so the cheap model keeps the short structured steps. Against Nemotron Ultra on every step ($0.0124 per answer, quality 0.72, from an earlier search over a different model set with the same prices, `reports/optimize-nvidia-only.csv`), the selection costs 17% less at higher quality. That earlier search spent $4.69 and found no combination at 0.80 (best 0.77); it is kept as an example of the search reporting a miss honestly.
+
+If `config/models.yaml` is replaced by another model set, `selected.yaml` no longer matches it: the service logs a warning and uses the configured models until `optimize` is re-run.
 
 The engineering log, `docs/engineering-log.md`, records each failure along the way and how it was resolved.
 
