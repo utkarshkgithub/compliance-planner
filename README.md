@@ -40,45 +40,48 @@ Every model call goes through one gateway that enforces rate limits, retries, ti
 
 All 29 scenarios, the same models (Qwen3.8-27B to understand, Nemotron Ultra to draft, Nemotron Nano to verify), judged by a fixed model that is never a candidate. Each cell is the mean over full runs, with the individual runs in brackets.
 
-| | Without reranker (3 runs) | With reranker (2 runs) |
+| | Without reranker (5 runs) | With reranker (2 runs) |
 |---|---|---|
 | Needed pages that reach the draft model | 86.9% | **93.8%** |
-| **Quality** | 0.764 (0.797, 0.727, 0.767) | 0.745 (0.798, 0.692) |
-| Accuracy, all 29 | 78.2% (81.4, 74.5, 78.7) | 75.3% (81.1, 69.5) |
-| Accuracy, 24 tuning scenarios | 78.5% (81.0, 72.7, 81.9) | 78.2% (83.5, 72.8) |
-| Accuracy, 5 held-out scenarios | 76.6% (83.3, 83.3, 63.3) | 61.6% (70.0, 53.3) |
-| Hallucination rate | 2.4% (2.2, 2.4, 2.5) | 1.0% (1.7, 0.3) |
-| Citation recall | 75.5% (78.0, 75.0, 73.5) | 82.6% (83.9, 81.2) |
-| Cost per answer | $0.0105 ($0.0107, $0.0101, $0.0108) | $0.0110 ($0.0114, $0.0106) |
-| Latency p50 | 67 s (69 s, 66 s, 68 s) | 61 s (60 s, 62 s) |
-| Latency p95 | 130 s (116 s, 149 s, 124 s) | 142 s (188 s, 95 s) |
+| **Quality** | 0.779 (0.825, 0.744, 0.795, 0.782, 0.750) | 0.783 (0.826, 0.741) |
+| Accuracy, all 29 | 79.6% (84.3, 76.3, 81.6, 78.7, 77.0) | 79.2% (84.0, 74.4) |
+| Accuracy, 24 tuning scenarios | 78.4% (81.0, 71.3, 80.6, 81.2, 77.7) | 79.4% (83.5, 75.3) |
+| Accuracy, 5 held-out scenarios | 85.3% (100.0, 100.0, 86.7, 66.7, 73.3) | 78.3% (86.7, 70.0) |
+| Hallucination rate | 2.1% (2.2, 2.4, 2.5, 0.6, 2.6) | 1.0% (1.7, 0.3) |
+| Citation recall | 74.3% (78.0, 75.0, 73.5, 72.6, 72.3) | 82.6% (83.9, 81.2) |
+| Cost per answer | $0.0106 ($0.0107, $0.0101, $0.0108, $0.0109, $0.0105) | $0.0110 ($0.0114, $0.0106) |
+| Latency p50 | 63 s (69 s, 66 s, 68 s, 62 s, 51 s) | 61 s (60 s, 62 s) |
+| Latency p95 | 127 s (116 s, 149 s, 124 s, 103 s, 144 s) | 142 s (188 s, 95 s) |
 
 **How to read it.**
 
-- **The 0.80 target was not met on all 29 scenarios.** The mean is 0.764 without the reranker and 0.745 with it. The best single run of each reached 0.797 and 0.798. On the 24 tuning scenarios alone, the model search measured 0.807.
-- **The reranker does what it was built for, but answers did not get better.** It lifts the needed pages reaching the model from 86.9% to 93.8%, raises citation recall from 75.5% to 82.6% and halves the hallucination rate. Quality stayed within the spread between identical runs.
-- **Identical runs differ by up to 0.07 to 0.10.** A difference of 0.02 between the two columns is not a result.
-- **Almost nothing is invented.** Between 1% and 2.4% of final claims are not supported by their own quote, and every citation's page is filled in by the system.
+- **The 0.80 target was narrowly missed on all 29 scenarios.** The mean is 0.779 without the reranker and 0.783 with it. Three of the seven runs scored between 0.795 and 0.826. On the 24 tuning scenarios alone, the model search measured 0.807.
+- **The reranker does what it was built for, but answers did not get measurably better.** It lifts the needed pages reaching the model from 86.9% to 93.8%, raises citation recall from 74.3% to 82.6% and halves the hallucination rate. Quality stayed within the spread between identical runs.
+- **Identical runs differ by up to 0.08.** The difference between the two columns is not a result.
+- **Almost nothing is invented.** Between 1% and 2.1% of final claims are not supported by their own quote, and every citation's page is filled in by the system.
+
+**One correction to the scoring.** The judge was first asked about forbidden statements in the same list as key points, and marked them as made when the answer said the opposite (for example, an answer saying "do not match orders internally" was penalised for "the broker may match orders internally"). They are now asked in a separate call: "does the answer assert this?". The formula did not change. The eight earlier runs were re-judged on that one question only, with their saved answers and all other verdicts kept; this moved the no-reranker mean of the first three runs from 0.764 to 0.788. All 28 changed flags were read by hand: 22 were clearly right, 3 debatable, 1 defensible and 2 wrong against the answer; none was overridden. The original and re-judged folders are both in `reports/eval/`. The last two no-reranker runs also include the "relied on" sentence described under Choices.
 
 Quality is accuracy × (1 − hallucination rate). The target was 0.80.
 
 ## Choices we made
 
-Each row is a question we tested, on the 24 tuning scenarios unless noted, with the same judge. Identical runs differ by 0.05 to 0.10, so smaller differences are not treated as real.
+Each row is a question we tested, on the 24 tuning scenarios unless noted, with the same judge. Identical runs differ by 0.05 to 0.08, so smaller differences are not treated as real.
 
 | Question | What we measured | Decision |
 |---|---|---|
 | Which model for each step? | A budgeted search over 5 models tried 12 combinations for $1.19. Only Qwen3.8-27B (understand) / Nemotron Ultra (draft) / Nemotron Nano (verify) passed on the full tuning set: 0.807. | Adopted. It differs from the failing Nano / Ultra / Nano only in the model that writes the search queries. |
 | Is a needed page missing from search, or dropped later? | Every gold page is in the top 20 results of some query. Ten were lost when results were cut to 18. | The problem is selection, so add a reranker. |
-| Does a reranker help? | Needed pages reaching the model: 87% → 94% with the same 18 passages, in 1.5 s. On all 29 scenarios, quality 0.745 with it against 0.764 without; citation recall and hallucination improved. | Kept as an optional step, off by default: it fixes retrieval but did not raise quality. |
-| How many passages? | 12 reranked: 0.778. 18: 0.805. 24: 0.810. Twelve uses 35% fewer input tokens. | 18. Twelve passages cost about 16% less per answer ($0.0091 reranked, $0.0088 unranked) but quality on all 29 scenarios fell to 0.698 and 0.662. |
+| Does a reranker help? | Needed pages reaching the model: 87% → 94% with the same 18 passages, in 1.5 s. On all 29 scenarios, quality 0.783 with it against 0.779 without; citation recall and hallucination improved. | Kept as an optional step, off by default: it fixes retrieval but did not raise quality. |
+| How many passages? | 12 reranked: 0.778. 18: 0.805. 24: 0.810. Twelve uses 35% fewer input tokens. | 18. Twelve passages cost about 16% less per answer ($0.0091 reranked, $0.0088 unranked) but quality on all 29 scenarios fell to 0.732 and 0.690. |
 | Does model "thinking" help? | With a 2,000-token thinking budget: +0.014, 42% more output tokens, about 60% slower. Uncapped thinking overran the output limit and broke the JSON. | Not adopted. |
 | Should the draft prompt ask for everything, or for what decides the case? | "Put the deciding requirements first": 0.790 against 0.769. | Kept; the gain is small. |
 | Do page-bounded chunks hurt? | 10% of passages are cut by a page break, but the cut breaks one sentence, 1.4% of the text sent. Two different fixes gave no change. | Chunking unchanged; every citation keeps an exact page. |
 | Is retrieval the ceiling? | With every gold page handed to the model, accuracy is 0.84. | No. The remaining loss is the model leaving out facts it was given. |
+| Does the answer say which document it relied on? | The prompt asks for it, but the model left it out in every run of the two scenarios that test it most directly. Code now adds the sentence from the manifest whenever a cited document replaces or amends another. One of those two scenarios went from missed in 3 of 3 runs to covered in 2 of 2; overall quality did not change measurably. | Adopted: the task requires it, and it costs nothing. |
 | Sampling temperature per model? | Not tested. All answering models run at 0.6; vendors recommend different values per model. | Left as is; listed under improvements. |
 
-**The cost-optimised choice.** Qwen3.8-27B for understanding, Nemotron Ultra for drafting, Nemotron Nano for verification, 18 passages, reranker off by default. It averages quality 0.764 at $0.0105 per answer. The rule was fixed before the final runs: take the cheapest setup that reaches 0.80; if none does, take the best, and between two setups inside the run-to-run spread take the cheaper. Nothing reached 0.80 on all 29 scenarios, the reranked setup was not measurably better and costs $0.0005 more per answer, and 12 passages lost 0.05 to 0.10 of quality to save under $0.002 per answer.
+**The cost-optimised choice.** Qwen3.8-27B for understanding, Nemotron Ultra for drafting, Nemotron Nano for verification, 18 passages, reranker off by default. It averages quality 0.779 at $0.0106 per answer. The rule was fixed before the final runs: take the cheapest setup that reaches 0.80; if none does, take the best, and between two setups inside the run-to-run spread take the cheaper. Nothing reached 0.80 on all 29 scenarios, the reranked setup scored 0.783, which is not measurably better, and costs $0.0004 more per answer, and 12 passages lost about 0.05 to 0.09 of quality to save under $0.002 per answer.
 
 The reranker stays in the code as an optional step. Setting `JINA_API_KEY` turns it on, for anyone who values the higher citation recall and lower hallucination rate over the small extra cost.
 
@@ -87,10 +90,10 @@ Earlier model searches (NVIDIA-only, OpenAI-only, and the first mixed search) ar
 ## What limits quality, and how to improve it
 
 1. **The draft model omits facts it has in front of it.** This is the largest remaining loss (ceiling 0.84 with perfect retrieval). Next step: a second pass that checks the draft against a list of rule types (who registers, thresholds, deadlines, penalties) and fills gaps.
-2. **Answers vary from run to run** by 0.05 to 0.10 on identical inputs. Per-model sampling settings were never tuned; the vendor guidance differs from what we use (for example 0.2 for Nemotron Nano without thinking).
+2. **Answers vary from run to run** by 0.05 to 0.08 on identical inputs. This is now the main obstacle: the same setup scored between 0.744 and 0.825. Per-model sampling settings were never tuned; the vendor guidance differs from what we use (for example 0.2 for Nemotron Nano without thinking).
 3. **Latency is about 65 s per answer.** Drafting dominates. Streaming the answer, or placing the sources first in the prompt so the draft and verify calls share a cached prefix, would help.
 4. **State lives in one process.** The response cache, rate limiter and cost meter are in memory, so a second replica would not share them.
-5. **The evaluation is small.** 29 scenarios and 5 holdout questions cannot detect effects under about 0.05. The judge was steady (0.9% of its verdicts changed when repeated) but was not checked against human labels.
+5. **The evaluation is small.** 29 scenarios and 5 holdout questions cannot detect effects under about 0.05. The judge was steady on key points (0.9% of its verdicts changed when repeated) but was not checked against human labels, and its forbidden-statement verdicts still err in both directions.
 
 ## Under load and when a provider fails
 
@@ -115,7 +118,7 @@ Getting there surfaced four faults, all fixed and covered by tests: the rate lim
 | Not settled by the documents | 5 | What happens if the 3-month ISO deadline is missed |
 | Held out from tuning | 5 | Never seen by the model search |
 
-- **Accuracy** per scenario = (key points covered − forbidden statements made) ÷ key points, floored at 0. A failed answer scores 0.
+- **Accuracy** per scenario = (key points covered − forbidden statements made) ÷ key points, floored at 0. A failed answer scores 0. Key points and forbidden statements are put to the judge in separate calls.
 - **Hallucination rate** = share of final claims whose quote does not support them, as judged.
 - **Quality** = accuracy × (1 − hallucination rate).
 - **Citation recall** = share of gold (document, page) pairs the answer cites.
