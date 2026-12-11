@@ -59,6 +59,24 @@ class PlanResponse(BaseModel):
     usage: Usage
 
 
+# ---- saved answers shown in the web UI ---------------------------------------------------------
+class HistorySave(BaseModel):
+    scenario: str = Field(min_length=1, max_length=4000)
+    response: PlanResponse
+    cached: bool = False
+
+
+class HistoryItem(BaseModel):
+    id: str
+    scenario: str
+    created_at: str  # ISO 8601, UTC
+
+
+class HistoryEntry(HistoryItem):
+    response: PlanResponse
+    cached: bool = False
+
+
 # ---- what the model returns (cites source labels, not documents/pages) -------------------------
 class DraftCitation(BaseModel):
     source: str  # e.g. "S3"

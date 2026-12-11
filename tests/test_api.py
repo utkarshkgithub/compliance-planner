@@ -119,3 +119,34 @@ def test_error_responses_keep_the_request_id_and_retry_after() -> None:
     r = _client(StubPlanner(LLMRateLimited("busy", retry_after=2.5))).post("/v1/plan", json={"scenario": "A broker wants to offer APIs."})
     assert (r.status_code, r.headers.get("Retry-After")) == (429, "3")
     assert r.headers.get("X-Request-ID")
+
+
+def test_history_roundtrip(tmp_path) -> None:
+    from compliance_planner.history import HistoryStore
+
+    client = _client(StubPlanner())
+    app.state.history = HistoryStore(tmp_path / "history.db")
+    answer = {"plan": [], "not_allowed": [], "open_questions": [], "usage": {}}
+
+    assert client.get("/v1/history").json() == []
+    saved = client.post("/v1/history", json={"scenario": "A broker wants to offer APIs.", "response": answer})
+    assert saved.status_code == 201
+    run_id = saved.json()["id"]
+
+    assert [item["id"] for item in client.get("/v1/history").json()] == [run_id]
+    entry = client.get(f"/v1/history/{run_id}").json()
+    assert entry["scenario"] == "A broker wants to offer APIs."
+    assert entry["response"]["plan"] == [] and entry["cached"] is False
+
+    assert client.delete(f"/v1/history/{run_id}").status_code == 204
+    assert client.get(f"/v1/history/{run_id}").status_code == 404
+    assert client.delete(f"/v1/history/{run_id}").json()["error"]["type"] == "not_found"
+
+
+def test_plan_does_not_write_history(tmp_path) -> None:
+    from compliance_planner.history import HistoryStore
+
+    client = _client(StubPlanner())
+    app.state.history = HistoryStore(tmp_path / "history.db")
+    assert client.post("/v1/plan", json={"scenario": "A broker wants to offer APIs."}).status_code == 200
+    assert client.get("/v1/history").json() == []

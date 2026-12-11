@@ -73,6 +73,8 @@ class Settings:
     cache_max_entries: int  # response cache size; 0 disables the cache
     cache_ttl_s: float
     as_of_date: str | None = None  # optional ISO date override (YYYY-MM-DD) for document precedence
+    history_db_path: pathlib.Path = pathlib.Path("data/history.db")  # answers saved from the web UI
+    frontend_dir: pathlib.Path = pathlib.Path("frontend/dist")  # built web UI; served at / when present
 
 
 def load_settings() -> Settings:
@@ -97,4 +99,6 @@ def load_settings() -> Settings:
         cache_max_entries=_env_int("CACHE_MAX_ENTRIES", "512"),
         cache_ttl_s=_env_float("CACHE_TTL_S", "86400"),
         as_of_date=_env_date("AS_OF_DATE"),
+        history_db_path=pathlib.Path(os.getenv("HISTORY_DB", "data/history.db")),
+        frontend_dir=pathlib.Path(os.getenv("FRONTEND_DIR", "frontend/dist")),
     )

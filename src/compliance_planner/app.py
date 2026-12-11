@@ -8,9 +8,11 @@ import uuid
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from compliance_planner.config import load_settings
+from compliance_planner.history import HistoryStore
 from compliance_planner.llm import (
     LLMClient,
     LLMProviderError,
@@ -21,7 +23,7 @@ from compliance_planner.llm import (
 )
 from compliance_planner.llm.gateway import NoModelAvailable
 from compliance_planner.pipeline import BudgetExceeded, ModelOutputError
-from compliance_planner.schemas import PlanRequest, PlanResponse
+from compliance_planner.schemas import HistoryEntry, HistoryItem, HistorySave, PlanRequest, PlanResponse
 from compliance_planner.service import build_planner, effective_cap
 
 log = logging.getLogger(__name__)
@@ -50,7 +52,19 @@ async def lifespan(app: FastAPI):
     async with LLMClient() as llm:
         app.state.settings = settings
         app.state.planner = build_planner(settings, llm)
+        app.state.history = HistoryStore(settings.history_db_path)
+        _mount_frontend(app, settings.frontend_dir)
         yield
+
+
+def _mount_frontend(app: FastAPI, directory) -> None:
+    """Serve the built web UI at /. Added last, so every API route above takes precedence."""
+    if any(getattr(route, "name", None) == "frontend" for route in app.routes):
+        return
+    if (directory / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=directory, html=True), name="frontend")
+    else:
+        log.info("no web UI build at %s; serving the API only", directory)
 
 
 app = FastAPI(title="Compliance Planner", version="0.1.0", lifespan=lifespan)
@@ -134,3 +148,29 @@ async def plan(req: PlanRequest, request: Request, response: Response) -> PlanRe
     if result.dropped:
         log.info("verification removed %d item(s) request_id=%s: %s", len(result.dropped), request_id_var.get(), result.dropped)
     return result.response
+
+
+# ---- saved answers for the web UI (sync handlers: FastAPI runs them in its thread pool) --------
+@app.get("/v1/history", response_model=list[HistoryItem])
+def history_list(request: Request) -> list[HistoryItem]:
+    return request.app.state.history.list()
+
+
+@app.post("/v1/history", response_model=HistoryItem, status_code=201)
+def history_save(body: HistorySave, request: Request) -> HistoryItem:
+    return request.app.state.history.add(body.scenario, body.response, body.cached)
+
+
+@app.get("/v1/history/{run_id}", response_model=HistoryEntry)
+def history_get(run_id: str, request: Request) -> HistoryEntry:
+    entry = request.app.state.history.get(run_id)
+    if entry is None:
+        raise StarletteHTTPException(status_code=404, detail="no saved answer with this id")
+    return entry
+
+
+@app.delete("/v1/history/{run_id}", status_code=204)
+def history_delete(run_id: str, request: Request) -> Response:
+    if not request.app.state.history.delete(run_id):
+        raise StarletteHTTPException(status_code=404, detail="no saved answer with this id")
+    return Response(status_code=204)

@@ -14,6 +14,7 @@ services:
     volumes:
       - ./config:/app/config
       - ./reports:/app/reports
+      - history:/app/data/history
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
@@ -22,3 +23,6 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+
+volumes:
+  history:

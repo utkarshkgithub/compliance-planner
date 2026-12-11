@@ -30,3 +30,7 @@ reports/eval/*/*.partial.jsonl
 data/index/
 data/fastembed/
 config/*.local.yaml
+# Web UI: dependencies, build output, saved answers
+frontend/node_modules/
+frontend/dist/
+data/history.db

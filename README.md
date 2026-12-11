@@ -244,7 +244,7 @@ It will be kept only if source recall and accuracy improve on this benchmark.
 
 ```bash
 cp .env.example .env                 # add the keys named by api_key_env in config/models.yaml
-docker compose up --build            # builds the index at image build; serves http://localhost:8000
+docker compose up --build            # builds the index and the web UI; serves http://localhost:8000
 curl -s localhost:8000/health
 curl -s localhost:8000/v1/plan -H 'Content-Type: application/json' \
   -d '{"scenario": "A fintech app wants to place orders for users via a broker API using one shared key."}'
@@ -274,6 +274,9 @@ uv run python -m compliance_planner.cli ask "A fintech app with no SEBI registra
 uv run uvicorn compliance_planner.app:app --port 8000
 curl -s localhost:8000/v1/plan -H 'Content-Type: application/json' \
   -d '{"scenario": "A broker wants to host its API order-routing server in Singapore."}'
+
+# 3b. Web UI (optional; needs Node 20+). Once built, the same server serves it at http://localhost:8000
+(cd frontend && npm ci && npm run build)
 
 # 4. Optimize per-step models under a budget
 uv run python -m compliance_planner.cli optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5
@@ -320,6 +323,8 @@ The first model is used for every step unless `MODEL_ID` is set. `JUDGE_MODEL_ID
 | `MODELS_CONFIG`, `MODEL_ID`, `JUDGE_MODEL_ID` | Model selection |
 | `EMBEDDING_MODEL` | Embedding model for the index and queries |
 | `DEFAULT_MAX_COST_USD` | Per-request cost cap when a request does not set one |
+| `FRONTEND_DIR` | Built web UI, served at `/` when present (default `frontend/dist`) |
+| `HISTORY_DB` | SQLite file holding answers saved from the web UI (default `data/history.db`) |
 
 ### API
 
@@ -333,6 +338,21 @@ The first model is used for every step unless `MODEL_ID` is set. `JUDGE_MODEL_ID
 | 502 | `upstream_error`, `upstream_rejected`, `model_output_invalid` | Provider failure, rejected request, or unusable model output after one repair attempt |
 | 504 | `upstream_timeout` | The provider timed out |
 | 500 | `internal_error` | Unexpected error |
+
+### Web UI
+
+A single-user interface (React + Vite, in `frontend/`) is served by the same FastAPI process at `/`. A scenario is typed into the composer, optionally with a cost cap, and the answer is shown as the three lists, with each citation expandable to its verbatim quote. Time, tokens, cost and models are shown under the answer.
+
+Answers are saved to a SQLite file and listed in the sidebar, where they can be searched, reopened and deleted. `POST /v1/plan` itself never writes history, so benchmark and load runs leave no trace; the UI saves through its own endpoints:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /v1/history` | Saved answers, newest first (`id`, `scenario`, `created_at`) |
+| `POST /v1/history` | Save `{"scenario", "response", "cached"}` |
+| `GET /v1/history/{id}` | One saved answer in full |
+| `DELETE /v1/history/{id}` | Remove it |
+
+SQLite was chosen over browser storage so history survives a change of browser, and over a database service because one user and one process need neither. For UI development, `npm run dev` in `frontend/` serves on port 5173 with hot reload and proxies `/v1` and `/health` to port 8000. `npm test` runs the UI's unit tests.
 
 ---
 
@@ -351,5 +371,7 @@ src/compliance_planner/
   llm/                          OpenAI-compatible + Anthropic client, typed errors, cost
   evaluation.py                 benchmark harness
   app.py, schemas.py, cli.py    API, request/response models, command line
+  history.py                    SQLite store for answers saved from the web UI
+frontend/                       web UI (React + Vite + Tailwind), built to frontend/dist
 tests/                          unit and API tests (fake model, fake index)
 ```
