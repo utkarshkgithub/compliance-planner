@@ -1,6 +1,8 @@
 """Sync and async clients for the Compliance Planner REST API."""
 
 import asyncio
+import datetime
+import email.utils
 from collections.abc import Awaitable, Callable, Mapping
 import random
 import time
@@ -51,10 +53,18 @@ _BY_STATUS: dict[int, type[CompliancePlannerError]] = {
 
 
 def _retry_after(resp: httpx.Response) -> float | None:
-    try:
-        return max(0.0, float(resp.headers["retry-after"]))
-    except (KeyError, ValueError):
+    value = resp.headers.get("retry-after")
+    if value is None:
         return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, (when - datetime.datetime.now(datetime.timezone.utc)).total_seconds())
 
 
 def _error_from_response(resp: httpx.Response) -> CompliancePlannerError:
@@ -97,6 +107,16 @@ def _wrap_transport_error(exc: httpx.HTTPError, path: str, timeout: float) -> Co
         err = APIConnectionError(f"{path} connection failed: {exc}")
     err.__cause__ = exc
     return err
+
+
+def _should_retry(method: str, err: CompliancePlannerError, max_delay_s: float) -> bool:
+    if not err.retryable or (err.retry_after is not None and err.retry_after > max_delay_s):
+        return False
+    if method == "GET":
+        return True
+    if isinstance(err, (RateLimitedError, ServiceUnavailableError)):
+        return True
+    return isinstance(err.__cause__, (httpx.ConnectError, httpx.ConnectTimeout))
 
 
 def _backoff(
@@ -160,7 +180,7 @@ class CompliancePlannerClient:
                 err = _error_from_response(resp)
             except httpx.HTTPError as exc:
                 err = _wrap_transport_error(exc, path, t)
-            if not err.retryable or attempt >= self._max_retries:
+            if attempt >= self._max_retries or not _should_retry(method, err, self._max_delay):
                 raise err
             if (delay := _backoff(attempt, err, self._base_delay, self._max_delay, self._jitter)) > 0:
                 self._sleep(delay)
@@ -225,7 +245,7 @@ class AsyncCompliancePlannerClient:
                 err = _error_from_response(resp)
             except httpx.HTTPError as exc:
                 err = _wrap_transport_error(exc, path, t)
-            if not err.retryable or attempt >= self._max_retries:
+            if attempt >= self._max_retries or not _should_retry(method, err, self._max_delay):
                 raise err
             if (delay := _backoff(attempt, err, self._base_delay, self._max_delay, self._jitter)) > 0:
                 await self._sleep(delay)

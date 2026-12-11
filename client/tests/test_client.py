@@ -9,6 +9,7 @@ from compliance_planner_client import (
     APITimeoutError,
     AsyncCompliancePlannerClient,
     BudgetExceededError,
+    CompliancePlannerError,
     CompliancePlannerClient,
     InvalidRequestError,
     ModelOutputInvalidError,
@@ -136,12 +137,12 @@ def test_non_json_error_and_bad_200_body() -> None:
     assert calls == 1
 
 
-def test_sync_retries_transient_and_transport_errors() -> None:
+def test_sync_retries_only_when_the_plan_cannot_have_run() -> None:
     delays: list[float] = []
     outcomes = [
-        httpx.Response(429, json={"error": {"type": "rate_limited", "message": "slow"}}, headers={"Retry-After": "12"}),
-        httpx.ReadTimeout("slow"),
+        httpx.Response(429, json={"error": {"type": "rate_limited", "message": "slow"}}, headers={"Retry-After": "2"}),
         httpx.ConnectError("refused"),
+        httpx.Response(503, json={"error": {"type": "service_unavailable", "message": "starting"}}),
         httpx.Response(200, json=PLAN_BODY),
     ]
 
@@ -162,7 +163,32 @@ def test_sync_retries_transient_and_transport_errors() -> None:
         res = client.plan("A broker offers APIs.")
 
     assert len(res.plan) == 1
-    assert delays == [5.0, 1.0, 2.0]  # Retry-After capped at 5.0; then 0.5*2^1, 0.5*2^2
+    assert delays == [2.0, 1.0, 2.0]
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        httpx.ReadTimeout("slow"),
+        httpx.Response(504, json={"error": {"type": "upstream_timeout", "message": "slow"}}),
+        httpx.Response(502, json={"error": {"type": "upstream_error", "message": "down"}}),
+        httpx.Response(429, json={"error": {"type": "rate_limited", "message": "busy"}}, headers={"Retry-After": "60"}),
+    ],
+)
+def test_plan_is_not_resent_when_it_may_have_run_or_the_wait_is_too_long(outcome) -> None:
+    calls = 0
+
+    def handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    with CompliancePlannerClient(max_retries=3, retry_max_delay_s=5.0, sleep=lambda _d: None, transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(CompliancePlannerError):
+            client.plan("A broker offers APIs.")
+    assert calls == 1
 
 
 def test_async_retries_and_non_retryable_errors() -> None:
@@ -176,7 +202,7 @@ def test_async_retries_and_non_retryable_errors() -> None:
     def timeout_handler(_req: httpx.Request) -> httpx.Response:
         nonlocal attempts
         attempts += 1
-        return httpx.Response(504, json={"error": {"type": "upstream_timeout", "message": "slow"}})
+        return httpx.Response(503, json={"error": {"type": "service_unavailable", "message": "starting"}})
 
     async def fail_exhausted() -> None:
         async with AsyncCompliancePlannerClient(
@@ -185,7 +211,7 @@ def test_async_retries_and_non_retryable_errors() -> None:
         ) as client:
             await client.plan("A broker offers APIs.")
 
-    with pytest.raises(UpstreamTimeoutError):
+    with pytest.raises(ServiceUnavailableError):
         asyncio.run(fail_exhausted())
     assert attempts == 3 and delays == [1.5, 2.5]
 
