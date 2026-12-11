@@ -289,7 +289,7 @@ src/compliance_planner/
   history.py                    SQLite store for answers saved from the web UI
 frontend/                       web UI (React + Vite + Tailwind), built to frontend/dist
 client/                         Python client library
-docs/                           engineering log, benchmark history, images
+docs/                           write-up (PDF), engineering log, benchmark history, images
 reports/                        model-search tables and evaluation runs
 tests/                          unit and API tests (fake model, fake index)
 ```

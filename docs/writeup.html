@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Compliance Planner: Engineering Write-up</title>
+<style>
+@page { size: A4; margin: 11mm 17mm 10mm 17mm; }
+body { font-family: "Liberation Serif", "Times New Roman", serif; font-size: 9.6pt; line-height: 1.3; color: #000; margin: 0; }
+h1 { font-size: 14pt; text-align: center; letter-spacing: 0.3pt; margin: 0 0 1.5mm 0; padding-bottom: 1.5mm; border-bottom: 1.2pt solid #000; }
+.tiles { display: flex; gap: 3mm; margin: 2.5mm 0 2mm 0; }
+.tile { flex: 1; background: #ececec; padding: 1.6mm 2.4mm; font-size: 8.6pt; line-height: 1.22; }
+.tile b { display: block; font-size: 13pt; margin-bottom: 0.4mm; }
+h2 { font-size: 10.6pt; margin: 2.3mm 0 0.8mm 0; }
+p { margin: 0 0 1mm 0; text-align: justify; text-indent: 5mm; }
+ul { margin: 0 0 1mm 0; padding-left: 8mm; } li { margin: 0 0 0.5mm 0; text-align: justify; }
+code { font-family: "Liberation Mono", monospace; font-size: 8.2pt; }
+table { border-collapse: collapse; width: 100%; margin: 0.6mm 0 1.2mm 0; font-size: 8.8pt; page-break-inside: avoid; }
+th, td { border: 0.5pt solid #000; padding: 0.45mm 1.4mm; text-align: left; }
+th { background: #ececec; } td.n, th.n { text-align: right; white-space: nowrap; } tr.sel td { font-weight: bold; }
+.cap { page-break-after: avoid; text-align: center; text-indent: 0; font-size: 8.6pt; margin: 0.8mm 0 0.4mm 0; }
+figure { margin: 0; } figure svg { width: 100%; display: block; margin: 0 auto; }
+</style></head><body>
+<h1>COMPLIANCE PLANNER: ENGINEERING WRITE-UP</h1>
+<div class="tiles">
+<div class="tile"><b>0.78</b>quality on 29 scenarios, average of 5 runs (target 0.80; runs 0.74 to 0.83)</div>
+<div class="tile"><b>2.1 %</b>of claims not backed by their quote (first version: 27.7 %)</div>
+<div class="tile"><b>$0.0106</b>per answer, 15 % less than the strongest model on every step</div>
+<div class="tile"><b>63 s</b>median time per answer (19 in 20 finish within 127 s)</div>
+</div>
+<figure>
+<svg viewBox="0 0 660 138" xmlns="http://www.w3.org/2000/svg" font-family="Liberation Serif, serif" text-anchor="middle">
+<defs><marker id="a" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z"/></marker></defs>
+<rect x="89" y="2" width="488" height="52" rx="7" fill="#f4f4f4" stroke="#000" stroke-width="0.7" stroke-dasharray="3 2"/>
+<g fill="#fff" stroke="#000" stroke-width="1">
+<rect x="98" y="9" width="104" height="38" rx="5"/><rect x="220" y="9" width="104" height="38" rx="5"/><rect x="342" y="9" width="104" height="38" rx="5"/><rect x="464" y="9" width="104" height="38" rx="5"/>
+<rect x="60" y="94" width="110" height="38" rx="5"/><rect x="214" y="94" width="116" height="38" rx="5"/>
+</g>
+<g fill="#e4e4e4" stroke="#000" stroke-width="1"><rect x="356" y="94" width="204" height="38" rx="5"/><rect x="584" y="94" width="70" height="38" rx="5"/></g>
+<g font-size="11.5" font-weight="bold">
+<text x="42" y="32">Scenario</text><text x="620" y="32">Answer</text>
+<text x="150" y="25">1 Understand</text><text x="272" y="25">2 Retrieve</text><text x="394" y="25">3 Draft</text><text x="516" y="25">4 Verify</text>
+<text x="115" y="110">16 documents</text><text x="272" y="110">Search index</text><text x="458" y="110">LLM gateway</text><text x="619" y="110">Model</text><text x="619" y="123">providers</text>
+</g>
+<g font-size="9.5">
+<text x="150" y="39">search queries</text><text x="272" y="39">rules in force only</text><text x="394" y="39">writes the answer</text><text x="516" y="39">checks every quote</text>
+<text x="115" y="123">OCR, cleaned</text><text x="272" y="123">keyword + meaning</text><text x="458" y="123">rate limits · retries · fallback · cost cap</text>
+<text x="300" y="78" text-anchor="start" font-style="italic">passages</text><text x="466" y="78" text-anchor="start" font-style="italic">every model call</text>
+</g>
+<g stroke="#000" stroke-width="1" fill="none" marker-end="url(#a)">
+<path d="M70 28 H97"/><path d="M202 28 H219"/><path d="M324 28 H341"/><path d="M446 28 H463"/><path d="M568 28 H594"/>
+<path d="M170 113 H213"/><path d="M272 94 V48"/><path d="M458 54 V93"/><path d="M560 113 H583"/>
+</g>
+</svg>
+<p class="cap"><b><i>Figure 1:</i></b> <i>One request through the four steps. Documents are indexed offline, and every model call passes through one gateway.</i></p>
+</figure>
+
+<h2>1. Pipeline steps, and how documents are prepared and found</h2>
+<p><b>The four steps.</b> <b>1 Understand:</b> a model turns the scenario into 3 to 6 search queries. One query is not enough, because a scenario usually involves several parties and several rules. <b>2 Retrieve:</b> no model is used. Each query runs two searches: a keyword search, which finds exact terms such as "10 OPS", and a meaning-based search, which finds the same idea in other words ("hidden logic" for "black box"). The results are merged and the best 18 passages are kept. <b>3 Draft:</b> a model writes the answer from those passages only. It points to each passage by a label (S1, S2…) and copies a short quote from it. <b>4 Verify:</b> code turns each label into the document name and page, and checks that the quote really is on that page. A model then checks that the quote supports the claim. A claim that fails becomes an open question. The model never writes a document name or a page number, so it cannot invent one.</p>
+<p><b>Preparing the documents.</b> Text is read page by page, so every passage keeps its page number. Three documents needed special care. Document 03 has rules printed as images; OCR reads them. One of these rules defines "tech-savvy" more widely than the newer document 12, so answers must follow 12. Documents 13 and 14 print old, replaced wording in footnotes; footnotes are removed, which took out all 42 such passages. Document 16 is a draft with tracked changes; deleted text is removed, and the document is marked "uncertain": it can be cited, but it never overrides another document. Each page is then cut into passages at numbered clauses (2,122 passages). A clause that crosses a page break is cut in two. I measured this: it touches 1.4% of the text sent to the model, and two fixes I tried did not change accuracy.</p>
+<p><b>Which rule is in force.</b> A hand-checked file lists which document replaces or amends which (11 replaces 10, 14 replaces 13, 08 corrects 05 and 06). Replaced documents are never searched. When an answer cites a document that replaces or amends another, code adds a sentence saying so.</p>
+
+<h2>2. How the model search works</h2>
+<p>The command <code>optimize --min-quality 0.8 --budget-usd 5</code> chooses which model runs each step.</p>
+<p><b>How answers are scored.</b> There are 29 test scenarios. Each lists the points a correct answer must make (94 in all) and statements it must not make. <i>Accuracy</i> is the points made, minus the forbidden statements made, divided by the points expected. <i>Unsupported claims</i> is the share of claims that their own quote does not back up. <i>Quality</i> is accuracy × (1 − unsupported claims). A separate model (Nemotron Super) does the scoring and is never used for answering.</p>
+<p><b>How the search runs.</b> It starts with the cheapest model on every step. It then tries stronger models for step 3, and after that for steps 1 and 4, one change at a time. Each combination is first tried on 6 scenarios; only promising ones run on the 24 tuning scenarios, and only a quality of 0.80 there is a pass. Five scenarios are kept out of the search, to check the result afterwards. The cost of every call is set aside before the call is made, so the search cannot go over its budget.</p>
+<p class="cap"><b>Table 1:</b> Combinations tried by the search (5 of 14; all in <code>reports/optimize.csv</code>)</p>
+<table>
+<tr><th>Model for step 1 / step 3 / step 4</th><th class="n">Scenarios</th><th class="n">Quality</th><th class="n">Unsupported</th><th class="n">$ per answer</th><th class="n">Median time</th></tr>
+<tr><td>Nano / Nano / Nano (cheapest)</td><td class="n">6</td><td class="n">0.55</td><td class="n">2.1%</td><td class="n">0.0010</td><td class="n">28 s</td></tr>
+<tr><td>Nano / gpt-oss-120b / Nano</td><td class="n">6</td><td class="n">0.28</td><td class="n">0.0%</td><td class="n">0.0045</td><td class="n">21 s</td></tr>
+<tr><td>Nano / Ultra / Nano</td><td class="n">6</td><td class="n">0.58</td><td class="n">0.0%</td><td class="n">0.0098</td><td class="n">88 s</td></tr>
+<tr><td>Nano / Ultra / Ultra</td><td class="n">24</td><td class="n">0.72</td><td class="n">0.0%</td><td class="n">0.0115</td><td class="n">69 s</td></tr>
+<tr class="sel"><td>Qwen3.8-27B / Ultra / Nano (selected)</td><td class="n">24</td><td class="n">0.81</td><td class="n">1.2%</td><td class="n">0.0098</td><td class="n">56 s</td></tr>
+</table>
+<p>The search tried 12 of the 125 possible combinations and spent $1.19 of its $5. A bigger model was not always better: gpt-oss-120b wrote worse answers than Nano. I then ran the selected combination several times on all 29 scenarios, with and without a <i>reranker</i>, an extra step that re-sorts the search results before the best 18 are kept.</p>
+<p class="cap"><b>Table 2:</b> The selected models on all 29 scenarios (average over the runs; every run is in <code>reports/eval/</code>)</p>
+<table>
+<tr><th>Setup</th><th class="n">Runs</th><th class="n">Quality</th><th class="n">Unsupported</th><th class="n">Expected pages cited</th><th class="n">$ per answer</th></tr>
+<tr class="sel"><td>18 passages, no reranker (selected)</td><td class="n">5</td><td class="n">0.78</td><td class="n">2.1%</td><td class="n">74%</td><td class="n">0.0106</td></tr>
+<tr><td>18 passages, with reranker</td><td class="n">2</td><td class="n">0.78</td><td class="n">1.0%</td><td class="n">83%</td><td class="n">0.0110</td></tr>
+<tr><td>12 passages, with reranker</td><td class="n">2</td><td class="n">0.73</td><td class="n">1.1%</td><td class="n">80%</td><td class="n">0.0091</td></tr>
+</table>
+<p><b>What this shows.</b> The target of 0.80 was met on the tuning scenarios (0.81) and just missed on the full set (0.78). With and without the reranker, quality is the same. The reranker does make answers cite more of the expected pages and halves unsupported claims, but it costs more, so it is switched off by default. Scores also move from run to run: the same setup gave 0.74 to 0.83.</p>
+<p><b>One scoring mistake, fixed.</b> The scoring model was counting a forbidden statement as made even when the answer said the opposite. It is now asked about forbidden statements in a separate question. The formula is the same. Earlier runs were re-scored on that question only, which moved their average from 0.764 to 0.788. I read all 28 changed verdicts and overrode none. <b>Limits:</b> few runs, and one scoring model that I have not checked against human judgement.</p>
+
+<h2>3. Cost per answer before and after optimisation</h2>
+<p><b>Before:</b> the strongest model (Ultra) on every step cost <b>$0.0124</b> per answer, at quality 0.72 (measured in an earlier search, on an earlier version of the test set). <b>After:</b> Qwen3.8-27B / Ultra / Nano costs <b>$0.0106</b> at quality 0.78. That is <b>15% cheaper</b>.</p>
+<p><b>What drove it.</b> Almost all the cost is in step 3, where the model writes the answer from 18 passages: switching only that step from the cheapest model (Nano) to the strongest (Ultra) takes an answer from $0.0010 to $0.0098. So only that step gets the strong model. Steps 1 and 4 are short tasks, and cheaper models did them as well or better. Two ways to cut cost further were measured and rejected: sending 12 passages instead of 18 saves 16% but loses 0.05 of quality, and the reranker adds $0.0005 without a measurable gain. A repeated scenario is answered from a cache, with no model call.</p>
+
+<h2>4. One wrong answer, how it was caught, what changed</h2>
+<p><b>The answer.</b> Test scenario s03: a fintech with no SEBI registration wants to place orders for its users through a broker's API. My first version, running a small local model (qwen3:8b on Ollama), answered: <i>"Register with SEBI and obtain API access through a registered broker."</i> That is wrong. The rules require the fintech to be approved by the exchange as an algo provider, not to register with SEBI. The quote attached to the claim was real text from a document, so my only check at the time, "does this quote exist?", let it through. <b>How it was caught.</b> The scoring model compares each claim with its own quote. It found that 18 of 65 claims (28%) were not backed by their quote.</p>
+<p><b>What changed.</b> I put the same check into the service itself, as part of step 4: a claim its quote does not back up is moved to open questions. It moved this claim and 29 others. On that benchmark, unsupported claims fell from 27.7% to 8.2%, but accuracy also fell, from 66.5% to 54.9%. I tried a more lenient wording of the check. It did not bring accuracy back (55.0%) and let more unsupported claims through (13.6%), so I undid it. With the stronger models used now, unsupported claims are at 2.1%. Reading the failures by hand showed a second bug: my quote check rejected 22 correct quotes that the model had shortened with "…". It now accepts them.</p>
+
+<h2>5. What broke under parallel load or provider failure</h2>
+<p>Tested with 25 different scenarios sent at once, models served locally on Ollama. After the fixes below, 25 of 25 succeed, no model gets more calls than its limit, and token totals are exact, both in normal load and when the main model times out.</p>
+<ul>
+<li><b>The gateway sent more calls than the rate limit allows:</b> 55 in one minute against a limit of 30, when the main model kept timing out. Waiting calls were all let go together after each timeout. A call now starts only when the limit has room for it. The same load now gives 30 a minute, and it is kept as a test.</li>
+<li><b>Extra load waited in a queue while the backup model sat idle</b>, because the backup was used only after an error. A call that would wait more than 5 s now goes to the backup. With 40 parallel requests, total time fell from 580 s to 206 s and median latency from 482 s to 128 s.</li>
+<li><b>A model that returned nothing was not treated as a failure.</b> A reasoning model used all its output tokens on thinking and returned no JSON, so 25 of 25 requests failed. Unusable output now gets one retry, then the step moves to the next model.</li>
+<li><b>The cost cap was crossed: $3.30 spent against a $3 cap</b> under 50 parallel requests. Providers count extra tokens on every call that my estimate left out. The gateway now learns that extra for each model and sets it aside before the call.</li>
+</ul>
+
+<h2>6. What I would do with another week</h2>
+<ul>
+<li><b>Correctness:</b> add a second pass that checks the answer for missing requirements. Even when I hand the model every page it needs, accuracy is only 0.84: it leaves out facts it has in front of it.</li>
+<li><b>Correctness:</b> make answers steadier. The same input scores 0.74 to 0.83. I would tune each model's randomness setting, and compare 40 of the scoring model's verdicts with my own.</li>
+<li><b>Cost and speed:</b> show the answer while it is being written; 63 s is too long for someone waiting.</li>
+<li><b>Reliability:</b> the cache, rate limiter and cost counter live in one process's memory. I would move them to a shared store, so several copies of the service can run.</li>
+</ul>
+</body></html>
