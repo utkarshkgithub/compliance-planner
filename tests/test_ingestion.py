@@ -51,3 +51,25 @@ def test_footnote_zone_is_detected_by_layout_not_wording() -> None:
     assert footnote_start([(0.1, 10.0), (0.3, 12.0)], body) == 2
     assert footnote_start([(0.5, 10.0), (0.6, 12.0), (0.7, 10.0)], body) == 2
     assert footnote_start([(0.5, 12.0)], 0.0) == 1  # no body size known: nothing removed
+
+
+def test_docx_paragraph_split_by_a_page_break_keeps_each_half_on_its_page(tmp_path) -> None:
+    import docx
+    from docx.oxml import OxmlElement
+
+    from compliance_planner.ingestion.docx_extractor import extract_docx_pages
+
+    d = docx.Document()
+    d.add_paragraph("Opening clause on page one.")
+    para = d.add_paragraph("The client is responsible for data that is")
+    run = para.add_run()
+    run._r.append(OxmlElement("w:lastRenderedPageBreak"))
+    run._r.append(OxmlElement("w:t"))
+    run._r[-1].text = " inaccurate or incomplete."
+    path = tmp_path / "split.docx"
+    d.save(path)
+
+    pages = extract_docx_pages(path)
+    assert [p.page for p in pages] == [1, 2]
+    assert "responsible for data that is" in pages[0].text
+    assert pages[1].text == "inaccurate or incomplete."

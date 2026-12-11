@@ -8,12 +8,29 @@ _MULTI_SPACE_RE = re.compile(r" {2,}")
 _PAGE_BREAK_TYPE_ATTR = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}type"
 
 
-def _has_page_break(element: object) -> bool:
-    return any(
-        child.tag.endswith("lastRenderedPageBreak")
-        or (child.tag.endswith("br") and child.get(_PAGE_BREAK_TYPE_ATTR) == "page")
-        for child in element.iter()
+def _is_page_break(node: object) -> bool:
+    return node.tag.endswith("}lastRenderedPageBreak") or (
+        node.tag.endswith("}br") and node.get(_PAGE_BREAK_TYPE_ATTR) == "page"
     )
+
+
+def _paragraph_pieces(element: object) -> list[str | None]:
+    """The paragraph's text split at page breaks; None marks a break."""
+    pieces: list[str | None] = []
+    text: list[str] = []
+    for node in element.iter():
+        if _is_page_break(node):
+            pieces.append("".join(text))
+            pieces.append(None)
+            text = []
+        elif node.tag.endswith("}t") and node.text:
+            text.append(node.text)
+        elif node.tag.endswith("}tab"):
+            text.append("\t")
+        elif node.tag.endswith("}br") or node.tag.endswith("}cr"):
+            text.append("\n")
+    pieces.append("".join(text))
+    return pieces
 
 
 def extract_docx_pages(path: pathlib.Path) -> list[PageExtraction]:
@@ -27,12 +44,15 @@ def extract_docx_pages(path: pathlib.Path) -> list[PageExtraction]:
 
     for child in doc.element.body:
         if child in para_map:
-            if _has_page_break(child) and pages_lines.get(current_page):
-                current_page += 1
-                pages_lines.setdefault(current_page, [])
-            text = _MULTI_SPACE_RE.sub(" ", para_map[child].text).strip()
-            if text:
-                pages_lines.setdefault(current_page, []).append(text)
+            for piece in _paragraph_pieces(child):
+                if piece is None:
+                    if pages_lines.get(current_page):
+                        current_page += 1
+                        pages_lines.setdefault(current_page, [])
+                    continue
+                text = _MULTI_SPACE_RE.sub(" ", piece).strip()
+                if text:
+                    pages_lines.setdefault(current_page, []).append(text)
         elif child in table_map:
             rows = [
                 [_MULTI_SPACE_RE.sub(" ", cell.text).strip() for cell in row.cells]
