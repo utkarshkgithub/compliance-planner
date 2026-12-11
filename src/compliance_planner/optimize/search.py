@@ -41,8 +41,9 @@ async def optimize_models(
         raise ValueError(f"budget_usd must be > 0, got {budget_usd}")
     if not 0.0 <= min_quality <= 1.0:
         raise ValueError(f"min_quality must be in [0, 1], got {min_quality}")
+    scenarios = [s for s in scenarios if "holdout" not in s.tags]
     if not scenarios:
-        raise ValueError("scenarios must not be empty")
+        raise ValueError("no non-holdout scenarios to tune on")
 
     excluded = set(exclude_ids or ())
     candidates = [m for m in models if Gateway.usable(m) and m.id not in excluded]

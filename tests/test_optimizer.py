@@ -77,7 +77,10 @@ def test_optimizer_finds_cheapest_passing_combo_without_brute_force(tmp_path: pa
     scenarios = _scenarios(8, 2)
     quality_by_plan = {"m0": 0.55, "m1": 0.72, "m2": 0.84, "m3": 0.88, "m4": 0.90}
 
+    subsets: list[list[Scenario]] = []
+
     async def fake_eval(steps: dict[str, str], subset: list[Scenario], stage: str) -> TrialResult:
+        subsets.append(subset)
         q = quality_by_plan[steps["plan"]]
         cost_ans = sum(blended_cost(next(m for m in models if m.id == steps[s])) * w for s, w in (("decompose", 0.05), ("plan", 0.85), ("verify", 0.10)))
         return TrialResult(
@@ -108,6 +111,8 @@ def test_optimizer_finds_cheapest_passing_combo_without_brute_force(tmp_path: pa
     assert outcome.met_min_quality is True
     assert outcome.selected_steps == {"decompose": "m0", "plan": "m2", "verify": "m0"}
     assert outcome.winner is not None and outcome.winner.stage == "full"
+    assert all("holdout" not in sc.tags for sub in subsets for sc in sub)
+    assert max(len(sub) for sub in subsets) == 8
     # Far fewer than 5^3 = 125 combinations were needed.
     assert len(outcome.trials) < 10
 
