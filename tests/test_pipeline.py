@@ -93,6 +93,7 @@ def test_end_to_end_with_verification_and_precedence() -> None:
     assert any(d.get("step") == "Invented step" for d in result.dropped)
     assert r.usage.input_tokens == 300 and r.usage.cost_usd > 0
     assert [m.step for m in r.usage.models] == ["decompose", "plan", "verify"]
+    assert "Relied on NSE circular NSE/INVG/70309 dated 2025-09-19, which amends" in r.plan[0].why
 
 
 def test_invalid_json_gets_one_repair_attempt() -> None:

@@ -185,6 +185,7 @@ class Planner:
 
             response, dropped = self._verify(draft, sources)
             await self._check_support(response, dropped, ledger)
+            self._name_relied_on(response)
             if not response.plan and not response.not_allowed:
                 response.open_questions.append(NO_SUPPORTED_PLAN)
         response.usage = Usage(
@@ -332,6 +333,24 @@ class Planner:
                 dropped.append({"kind": "not_allowed", "what": n.what})
         response = PlanResponse(plan=plan, not_allowed=not_allowed, open_questions=draft.open_questions, usage=Usage())
         return response, dropped
+
+    def _name_relied_on(self, response: PlanResponse) -> None:
+        named: set[str] = set()
+
+        def notes(cits: list[Citation]) -> str:
+            out = []
+            for c in cits:
+                if c.document not in named and (note := self._manifest.relied_on(c.document)):
+                    named.add(c.document)
+                    out.append(note)
+            return " ".join(out)
+
+        for step in response.plan:
+            if note := notes(step.citations):
+                step.why = f"{step.why} {note}"
+        for item in response.not_allowed:
+            if note := notes(item.citations):
+                item.alternative = f"{item.alternative} {note}"
 
     async def _check_support(self, response: PlanResponse, dropped: list[dict], ledger: RequestBudget) -> None:
         """Ask the verify model whether each surviving quote supports its claim.

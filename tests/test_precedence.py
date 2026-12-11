@@ -29,6 +29,14 @@ def test_annotation_names_the_amending_document(manifest) -> None:
     assert "prevails" in note
 
 
+def test_relied_on_names_what_a_document_replaces_or_amends(manifest) -> None:
+    note = manifest.relied_on("11_NSE_2026-04-30_Trading-Software-Circular.pdf")
+    assert "NSE/INVG/73992" in note and "replaces" in note and "NSE/MSD/67753" in note
+    assert "amends" in manifest.relied_on("12_NSE_2026-11-20_Static-IP-Undertaking.pdf")
+    assert manifest.relied_on("03_NSE_2025-05-05_Implementation-Standards.pdf") is None
+    assert manifest.relied_on("10_NSE_2025-04-29_Trading-Software-Circular.pdf") is None
+
+
 def test_unknown_reference_is_rejected(tmp_path) -> None:
     bad = tmp_path / "m.yaml"
     bad.write_text(

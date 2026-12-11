@@ -67,6 +67,22 @@ class Manifest:
             parts.append(d.note)
         return "; ".join(parts)
 
+    def _name(self, file: str) -> str:
+        d = self.docs[file]
+        return f"{d.issuer} {d.kind.replace('_', ' ')} {d.ref} dated {d.date}"
+
+    def relied_on(self, file: str) -> str | None:
+        """Sentence naming what `file` replaces or amends, for answers that cite it."""
+        if not self.in_force(file):
+            return None
+        parts = [f"replaces {self._name(e.file)}" for e in self.docs.values() if e.superseded_by == file]
+        parts += [
+            f"amends {self._name(e.file)} ({a.scope})" for e in self.docs.values() for a in e.amended_by if a.by == file
+        ]
+        if not parts:
+            return None
+        return f"Relied on {self._name(file)}, which {' and '.join(parts)}; it prevails where they differ."
+
 
 def load_manifest(path: str | pathlib.Path, as_of_date: str | None = None) -> Manifest:
     p = pathlib.Path(path)
