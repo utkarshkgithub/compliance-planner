@@ -144,7 +144,7 @@ def test_sampling_comes_from_config_and_unset_values_are_not_sent() -> None:
 def test_load_models_config_reads_sampling(tmp_path) -> None:
     path = tmp_path / "models.yaml"
     path.write_text(
-        "models:\n  - {id: a, api: anthropic, base_url: u, api_key_env: K, model: m,\n"
+        "models:\n  - {id: a, api: anthropic, base_url: u, api_key_env: K, model: m, price_per_million_tokens: {input: 0, output: 0}, limits: {requests_per_minute: 1, tokens_per_minute: 1},\n"
         "     sampling: {temperature: 0.6, seed: 7}}\n"
     )
     (cfg,) = load_models_config(path)
@@ -177,13 +177,56 @@ def test_bad_models_config_gives_clear_errors(tmp_path) -> None:
     dup = tmp_path / "dup.yaml"
     dup.write_text(
         "models:\n"
-        "  - {id: a, api: openai, base_url: http://x/v1, model: m}\n"
-        "  - {id: a, api: openai, base_url: http://y/v1, model: m}\n"
+        "  - {id: a, api: openai, base_url: http://x/v1, model: m, price_per_million_tokens: {input: 0, output: 0}, limits: {requests_per_minute: 1, tokens_per_minute: 1}}\n"
+        "  - {id: a, api: openai, base_url: http://y/v1, model: m, price_per_million_tokens: {input: 0, output: 0}, limits: {requests_per_minute: 1, tokens_per_minute: 1}}\n"
     )
     with pytest.raises(ValueError, match="duplicate model id 'a'"):
         load_models_config(dup)
 
     bad_limit = tmp_path / "limit.yaml"
-    bad_limit.write_text("models:\n  - {id: a, api: openai, base_url: http://x/v1, model: m, limits: {requests_per_minute: 0}}\n")
+    bad_limit.write_text(
+        "models:\n  - {id: a, api: openai, base_url: http://x/v1, model: m, price_per_million_tokens: {input: 0, output: 0},"
+        " limits: {requests_per_minute: 0, tokens_per_minute: 1}}\n"
+    )
     with pytest.raises(ValueError, match="rate limits must be > 0"):
         load_models_config(bad_limit)
+
+    no_price = tmp_path / "price.yaml"
+    no_price.write_text("models:\n  - {id: a, api: openai, base_url: http://x/v1, model: m, limits: {requests_per_minute: 1, tokens_per_minute: 1}}\n")
+    with pytest.raises(ValueError, match="price_per_million_tokens"):
+        load_models_config(no_price)
+
+    nan_price = tmp_path / "nan.yaml"
+    nan_price.write_text(
+        "models:\n  - {id: a, api: openai, base_url: http://x/v1, model: m, price_per_million_tokens: {input: .nan, output: 0},"
+        " limits: {requests_per_minute: 1, tokens_per_minute: 1}}\n"
+    )
+    with pytest.raises(ValueError, match="finite"):
+        load_models_config(nan_price)
+
+
+def test_extra_body_cannot_override_the_reserved_max_tokens() -> None:
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "x"}}], "usage": {}})
+
+    _run(handler, _cfg("openai", extra_body={"max_tokens": 99999}))
+    assert sent[0]["max_tokens"] != 99999
+
+
+def test_first_of_two_fenced_json_blocks_is_used() -> None:
+    raw = 'Here:\n```json\n{"a": 1}\n```\nand also\n```json\n{"b": 2}\n```'
+    assert extract_json_object(raw) == {"a": 1}
+
+
+def test_provider_error_body_is_not_put_in_the_error_message() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": "Incorrect API key provided: sk-abc***xyz"})
+
+    with pytest.raises(LLMRequestError) as info:
+        _run(handler, _cfg("openai"))
+    assert "sk-" not in str(info.value)

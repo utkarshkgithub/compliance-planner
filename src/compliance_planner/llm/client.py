@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 import json
+import logging
 import re
 import time
 
@@ -7,8 +8,10 @@ import httpx
 
 from compliance_planner.llm.config import ModelConfig
 
+log = logging.getLogger(__name__)
+
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
-_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*\}|\[.*\])\s*```", re.DOTALL)
+_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\}|\[.*?\])\s*```", re.DOTALL)
 
 
 class LLMError(Exception):
@@ -75,8 +78,7 @@ class LLMClient:
     """One shared async HTTP client for both OpenAI-compatible and Anthropic Messages APIs."""
 
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
-        # follow_redirects: some gateways answer long-running requests with a 303 to a result URL
-        self._http = httpx.AsyncClient(transport=transport, follow_redirects=True)
+        self._http = httpx.AsyncClient(transport=transport, follow_redirects=False)
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -115,12 +117,15 @@ class LLMClient:
             # Some providers also use 429 for "out of credit / spend limit reached". Waiting will not
             # fix that, so it is a rejection (no retry; the gateway falls back to the next model).
             if any(marker in resp.text.lower() for marker in _QUOTA_MARKERS):
-                raise LLMRequestError(f"{cfg.id}: provider refused for quota or billing: {resp.text[:300]}")
+                log.warning("%s: quota/billing refusal: %s", cfg.id, resp.text[:300])
+                raise LLMRequestError(f"{cfg.id}: provider refused for quota or billing")
             raise LLMRateLimited(f"{cfg.id}: rate limited by provider", _retry_after(resp))
-        if resp.status_code >= 500:
-            raise LLMProviderError(f"{cfg.id}: provider error {resp.status_code}: {resp.text[:300]}")
         if resp.status_code >= 400:
-            raise LLMRequestError(f"{cfg.id}: request rejected {resp.status_code}: {resp.text[:300]}")
+            log.warning("%s: provider returned %d: %s", cfg.id, resp.status_code, resp.text[:300])
+        if resp.status_code >= 500:
+            raise LLMProviderError(f"{cfg.id}: provider error {resp.status_code}")
+        if resp.status_code >= 300:
+            raise LLMRequestError(f"{cfg.id}: request rejected {resp.status_code}")
 
         try:
             data = resp.json()
@@ -152,14 +157,14 @@ class LLMClient:
         if key := cfg.api_key():
             headers["Authorization"] = f"Bearer {key}"
         payload = {
+            **cfg.extra_body,
+            **cfg.sampling(),
             "model": cfg.model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
             "max_tokens": max_tokens,
-            **cfg.sampling(),
-            **cfg.extra_body,
         }
         return f"{cfg.base_url}/chat/completions", headers, payload
 
@@ -173,11 +178,11 @@ class LLMClient:
             "anthropic-version": "2023-06-01",
         }
         payload = {
+            **cfg.extra_body,
+            **cfg.sampling(),
             "model": cfg.model,
             "system": system_prompt,
             "messages": [{"role": "user", "content": user_prompt}],
             "max_tokens": max_tokens,
-            **cfg.sampling(),
-            **cfg.extra_body,
         }
         return f"{cfg.base_url}/messages", headers, payload

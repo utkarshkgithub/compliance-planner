@@ -132,6 +132,8 @@ class Gateway:
         for cfg in chain:
             limiter = self.limiters[cfg.id]
             for attempt in range(self.policy.max_retries + 1):
+                if self._remaining(budget) == 0.0:
+                    raise LLMTimeout(f"step {step!r}: request deadline passed") from last
                 est_in = base_in + self._input_overhead[cfg.id]
                 reservation = await self.meter.reserve(budget, cfg.cost_usd(est_in, max_tokens))  # may raise BudgetExceeded
                 tokens = None
@@ -147,9 +149,10 @@ class Gateway:
                     resp = await self.client.complete(cfg, system, user, max_tokens=max_tokens)
                 except RETRYABLE as exc:
                     self.records.append(CallRecord(step, cfg.id, started or time.monotonic(), type(exc).__name__))
-                    await self.meter.settle(budget, reservation, 0.0)
+                    billed = started is not None and isinstance(exc, (LLMTimeout, LLMResponseError))
+                    await self.meter.settle(budget, reservation, reservation.amount_usd if billed else 0.0)
                     if tokens is not None:
-                        limiter.settle(tokens, 0)
+                        limiter.settle(tokens, est_in + max_tokens if billed else 0)
                     last = exc
                     log.warning("%s: %s attempt %d failed after %.0fs: %s", step, cfg.id, attempt + 1,
                                 time.monotonic() - started if started else 0.0, type(exc).__name__)
@@ -165,7 +168,9 @@ class Gateway:
                     last = exc
                     break  # retrying the same request on the same model cannot help
                 except BaseException:
-                    await self.meter.settle(budget, reservation, 0.0)
+                    await self.meter.settle(budget, reservation, reservation.amount_usd if started is not None else 0.0)
+                    if tokens is not None:
+                        limiter.settle(tokens, est_in + max_tokens if started is not None else 0)
                     raise
                 if resp.cost_usd > reservation.amount_usd + 1e-12:
                     self.overruns += 1

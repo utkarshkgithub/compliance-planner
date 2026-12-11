@@ -235,3 +235,20 @@ def test_every_model_at_its_limit_past_the_deadline_fails_fast_with_429() -> Non
     assert isinstance(info.value, LLMRateLimited) and info.value.retry_after > 2
     assert len(client.calls) == 2  # no provider call was made
     assert gw.meter.reserved_usd == pytest.approx(0.0)
+
+
+def test_past_the_deadline_is_a_timeout_not_a_rate_limit() -> None:
+    import time
+
+    gw, client = _gw([_cfg("a")], ["a"], {})
+    with pytest.raises(LLMTimeout, match="deadline"):
+        _run(gw, RequestBudget(cap_usd=1.0, deadline=time.monotonic() - 1))
+    assert client.calls == []
+
+
+def test_a_call_that_times_out_is_charged_its_reservation() -> None:
+    meter = CostMeter()
+    gw, _ = _gw([_cfg("a")], ["a"], {"a": [LLMTimeout("t"), LLMProviderError("500")]}, meter=meter, retries=2)
+    budget = RequestBudget(cap_usd=1.0)
+    resp = _run(gw, budget)
+    assert meter.spent_usd > resp.cost_usd

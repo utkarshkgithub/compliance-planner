@@ -8,7 +8,10 @@ exact under concurrency.
 """
 
 import asyncio
+import logging
 from dataclasses import dataclass, field
+
+log = logging.getLogger(__name__)
 
 
 class BudgetExceeded(Exception):
@@ -48,10 +51,11 @@ class CostMeter:
     async def reserve(self, req: RequestBudget, max_cost_usd: float) -> Reservation:
         async with self._lock:
             if self.spent_usd + self.reserved_usd + max_cost_usd > self.total_budget_usd:
-                raise BudgetExceeded(
-                    f"total budget ${self.total_budget_usd:.4f} would be exceeded "
-                    f"(spent ${self.spent_usd:.4f}, reserved ${self.reserved_usd:.4f}, this call up to ${max_cost_usd:.4f})"
+                log.warning(
+                    "total budget $%.4f would be exceeded (spent $%.4f, reserved $%.4f, this call up to $%.4f)",
+                    self.total_budget_usd, self.spent_usd, self.reserved_usd, max_cost_usd,
                 )
+                raise BudgetExceeded("the service's total LLM budget is used up")
             if req.spent_usd + req.reserved_usd + max_cost_usd > req.cap_usd:
                 raise BudgetExceeded(
                     f"request cap ${req.cap_usd:.4f} would be exceeded "

@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass, field
 import os
 import pathlib
@@ -69,19 +70,23 @@ def load_models_config(path: str | pathlib.Path) -> list[ModelConfig]:
         api = str(entry["api"]).lower()
         if api not in {"openai", "anthropic"}:
             raise ValueError(f"model {mid!r}: api must be 'openai' or 'anthropic', got {api!r}")
-        prices = entry.get("price_per_million_tokens") or {}
-        limits = entry.get("limits") or {}
+        prices = entry.get("price_per_million_tokens")
+        if not isinstance(prices, dict) or "input" not in prices or "output" not in prices:
+            raise ValueError(f"model {mid!r}: price_per_million_tokens needs input and output (use 0 for a free model)")
+        limits = entry.get("limits")
+        if not isinstance(limits, dict) or "requests_per_minute" not in limits or "tokens_per_minute" not in limits:
+            raise ValueError(f"model {mid!r}: limits needs requests_per_minute and tokens_per_minute")
         sampling = entry.get("sampling") or {}
         cfg = ModelConfig(
             id=mid,
             api=api,
             base_url=str(entry["base_url"]).rstrip("/"),
-            api_key_env=str(entry.get("api_key_env", "")),
+            api_key_env=str(entry.get("api_key_env") or ""),
             model=str(entry["model"]),
-            price_input_per_m=float(prices.get("input", 0.0)),
-            price_output_per_m=float(prices.get("output", 0.0)),
-            requests_per_minute=int(limits.get("requests_per_minute", 60)),
-            tokens_per_minute=int(limits.get("tokens_per_minute", 100000)),
+            price_input_per_m=float(prices["input"]),
+            price_output_per_m=float(prices["output"]),
+            requests_per_minute=int(limits["requests_per_minute"]),
+            tokens_per_minute=int(limits["tokens_per_minute"]),
             timeout_s=float(entry.get("timeout_s", 120.0)),
             headers_env={str(k): str(v) for k, v in (entry.get("headers_env") or {}).items()},
             temperature=_opt(sampling.get("temperature"), float),
@@ -89,6 +94,8 @@ def load_models_config(path: str | pathlib.Path) -> list[ModelConfig]:
             seed=_opt(sampling.get("seed"), int),
             extra_body=dict(entry.get("extra_body") or {}),
         )
+        if not all(math.isfinite(v) for v in (cfg.price_input_per_m, cfg.price_output_per_m, cfg.timeout_s)):
+            raise ValueError(f"model {mid!r}: prices and timeout_s must be finite numbers")
         if cfg.price_input_per_m < 0 or cfg.price_output_per_m < 0:
             raise ValueError(f"model {mid!r}: prices must be >= 0")
         if cfg.requests_per_minute <= 0 or cfg.tokens_per_minute <= 0:
