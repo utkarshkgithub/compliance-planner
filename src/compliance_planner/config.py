@@ -75,6 +75,13 @@ class Settings:
     as_of_date: str | None = None  # optional ISO date override (YYYY-MM-DD) for document precedence
     history_db_path: pathlib.Path = pathlib.Path("data/history.db")  # answers saved from the web UI
     frontend_dir: pathlib.Path = pathlib.Path("frontend/dist")  # built web UI; served at / when present
+    max_sources: int = 18  # passages given to the draft model
+    rerank_model: str = "jina-reranker-v3.5"  # "" turns the rerank step off
+    rerank_base_url: str = "https://api.jina.ai/v1"
+    rerank_api_key_env: str = "JINA_API_KEY"  # the step is skipped while this variable is unset
+    rerank_pool_k: int = 20
+    rerank_timeout_s: float = 10.0
+    rerank_price_per_million: float = 0.05
 
 
 def load_settings() -> Settings:
@@ -101,4 +108,11 @@ def load_settings() -> Settings:
         as_of_date=_env_date("AS_OF_DATE"),
         history_db_path=pathlib.Path(os.getenv("HISTORY_DB", "data/history.db")),
         frontend_dir=pathlib.Path(os.getenv("FRONTEND_DIR", "frontend/dist")),
+        max_sources=_env_int("MAX_SOURCES", "18"),
+        rerank_model=os.getenv("RERANK_MODEL", "jina-reranker-v3.5"),
+        rerank_base_url=os.getenv("RERANK_BASE_URL", "https://api.jina.ai/v1"),
+        rerank_api_key_env=os.getenv("RERANK_API_KEY_ENV", "JINA_API_KEY"),
+        rerank_pool_k=_env_int("RERANK_POOL_K", "20"),
+        rerank_timeout_s=_env_float("RERANK_TIMEOUT_S", "10", positive=True),
+        rerank_price_per_million=_env_float("RERANK_PRICE_PER_MILLION", "0.05"),
     )

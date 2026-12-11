@@ -90,7 +90,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
         async with LLMClient() as llm:
             planner = build_planner(s, llm, use_cache=False)  # every scenario must really run
             queries = await ev.queries_for(planner, scenarios, pathlib.Path("data/eval/queries.json"))
-            report = {"label": args.label, "retrieval": ev.evaluate_retrieval(planner, scenarios, queries)}
+            report = {"label": args.label, "retrieval": await ev.evaluate_retrieval(planner, scenarios, queries)}
             report["models_by_step"] = planner.chains
             if not args.retrieval_only:
 
@@ -105,11 +105,17 @@ def cmd_eval(args: argparse.Namespace) -> None:
                           f"latency={row['latency_ms'] / 1000:.0f}s"
                           + (f" FAILED {row['error']}" if row.get('error') else ""), flush=True)
 
+                before = dict(planner.rerank_stats)
                 report["end_to_end"] = await ev.evaluate_end_to_end(
                     planner, llm, models[judge_id], manifest, scenarios, s.default_max_cost_usd, on_row=progress,
                     done_rows=done_rows,
                 )
                 report["judge_model"] = judge_id
+                report["rerank"] = {
+                    "model": s.rerank_model if planner.rerank_stats != before or before["reranked"] else None,
+                    "max_sources": s.max_sources,
+                    **{k: planner.rerank_stats[k] - before[k] for k in before},
+                }
             return report
 
     report = asyncio.run(go())

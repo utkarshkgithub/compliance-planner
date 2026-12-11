@@ -16,6 +16,7 @@ from compliance_planner.llm import LLMError, ModelConfig, extract_json_object
 from compliance_planner.llm.budget import BudgetExceeded, RequestBudget
 from compliance_planner.llm.gateway import Gateway
 from compliance_planner.precedence import Manifest
+from compliance_planner.rerank import Reranker
 from compliance_planner.schemas import (
     Citation,
     Decomposition,
@@ -121,8 +122,13 @@ class Planner:
         gateway: Gateway,
         cache: "ResponseCache[PlanResult] | None" = None,
         request_timeout_s: float | None = None,
+        reranker: Reranker | None = None,
+        max_sources: int = MAX_SOURCES,
     ) -> None:
         self._request_timeout_s = request_timeout_s
+        self._reranker = reranker if reranker is not None and reranker.active else None
+        self._max_sources = max_sources
+        self.rerank_stats = {"reranked": 0, "fell_back": 0}
         missing = set(STEPS) - set(gateway.chains)
         if missing:
             raise ValueError(f"no model configured for steps: {sorted(missing)}")
@@ -138,7 +144,8 @@ class Planner:
                 "models": {
                     s: [[m.id, m.api, m.base_url, m.model, m.sampling(), m.extra_body] for m in gateway.chain(s)] for s in STEPS
                 },
-                "retrieval": [PER_QUERY_K, MAX_SOURCES, CONTEXT_CHAR_BUDGET],
+                "retrieval": [PER_QUERY_K, max_sources, CONTEXT_CHAR_BUDGET],
+                "rerank": [reranker.cfg.model, reranker.cfg.base_url, reranker.cfg.pool_k] if self._reranker else None,
                 "index": getattr(index, "fingerprint", None),
                 "manifest": [manifest.as_of, hashlib.sha256(repr(sorted(manifest.docs.items())).encode()).hexdigest()],
             }
@@ -164,7 +171,7 @@ class Planner:
         ledger = RequestBudget(cap_usd=max_cost_usd, deadline=deadline)
 
         queries = await self.decompose(scenario, ledger)
-        sources = await asyncio.to_thread(self.retrieve, queries)  # CPU work off the event loop
+        sources = await self.select_sources(scenario, queries, ledger)
 
         if not sources:
             response = PlanResponse(plan=[], not_allowed=[], open_questions=[NO_SUPPORTED_PLAN], usage=Usage())
@@ -197,6 +204,54 @@ class Planner:
         )
         return [scenario, *decomposition.queries]
 
+    async def select_sources(self, scenario: str, queries: list[str], ledger: RequestBudget | None = None) -> list[Chunk]:
+        """The passages the draft model sees: reranked when a reranker is configured, else `retrieve`."""
+        if self._reranker is not None:
+            chosen = await self._rerank(scenario, queries, ledger or RequestBudget(cap_usd=float("inf")))
+            if chosen is not None:
+                self.rerank_stats["reranked"] += 1
+                return chosen
+            self.rerank_stats["fell_back"] += 1
+        return await asyncio.to_thread(self.retrieve, queries)  # CPU work off the event loop
+
+    def _pool(self, queries: list[str], k: int) -> list[Chunk]:
+        pool: dict[str, Chunk] = {}
+        for q in queries:
+            for c in self._index.search(q, self._allowed_docs, k=k):
+                pool.setdefault(c.id, c)
+        return list(pool.values())
+
+    async def _rerank(self, scenario: str, queries: list[str], ledger: RequestBudget) -> list[Chunk] | None:
+        reranker = self._reranker
+        assert reranker is not None
+        pool = await asyncio.to_thread(self._pool, queries, reranker.cfg.pool_k)
+        if not pool:
+            return None
+        texts = [c.text for c in pool]
+        try:
+            reservation = await self._gateway.meter.reserve(
+                ledger, reranker.cfg.cost_usd(reranker.estimate_tokens(scenario, texts))
+            )
+        except BudgetExceeded:
+            return None
+        ranking = await reranker.rerank(scenario, texts)
+        if ranking is None:
+            await self._gateway.meter.settle(ledger, reservation, 0.0)
+            return None
+        await self._gateway.meter.settle(ledger, reservation, reranker.cfg.cost_usd(ranking.tokens))
+        ledger.calls.append(("rerank", reranker.cfg.model))
+        chosen: list[Chunk] = []
+        used = 0
+        for i in ranking.order:
+            c = pool[i]
+            if len(chosen) >= self._max_sources:
+                break
+            if used + len(c.text) > CONTEXT_CHAR_BUDGET:
+                continue
+            chosen.append(c)
+            used += len(c.text)
+        return sorted(chosen, key=lambda c: self._manifest.uncertain(c.doc))
+
     def retrieve(self, queries: list[str]) -> list[Chunk]:
         per_query = [self._index.search(q, self._allowed_docs, k=PER_QUERY_K) for q in queries]
         hits: dict[str, Chunk] = {}
@@ -222,7 +277,7 @@ class Planner:
         chosen: list[Chunk] = []
         used = 0
         for c in ordered:
-            if len(chosen) >= MAX_SOURCES or used + len(c.text) > CONTEXT_CHAR_BUDGET:
+            if len(chosen) >= self._max_sources or used + len(c.text) > CONTEXT_CHAR_BUDGET:
                 continue
             chosen.append(c)
             used += len(c.text)

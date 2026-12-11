@@ -13,6 +13,7 @@ from compliance_planner.llm.gateway import Gateway, RetryPolicy
 from compliance_planner.llm.config import ModelConfig
 from compliance_planner.pipeline import Planner, UnknownSelectedModels, chains_for_steps, load_selected
 from compliance_planner.precedence import load_manifest
+from compliance_planner.rerank import RerankConfig, Reranker
 
 log = logging.getLogger(__name__)
 
@@ -49,8 +50,29 @@ def build_planner(settings: Settings, llm: LLMClient, use_cache: bool = True, ga
         raise FileNotFoundError(f"no index at {settings.index_dir}; run `python -m compliance_planner.cli ingest`")
     index = Index.load(settings.index_dir, embedder, manifest)
     cache = ResponseCache(settings.cache_max_entries, settings.cache_ttl_s) if use_cache else None
+    reranker = build_reranker(settings)
+    log.info("rerank step: %s", f"{reranker.cfg.model}, top {settings.max_sources}" if reranker.active else "off (no key set)")
     return Planner(
-        index, manifest, gateway or build_gateway(settings, llm), cache=cache, request_timeout_s=settings.request_timeout_s
+        index,
+        manifest,
+        gateway or build_gateway(settings, llm),
+        cache=cache,
+        request_timeout_s=settings.request_timeout_s,
+        reranker=reranker,
+        max_sources=settings.max_sources,
+    )
+
+
+def build_reranker(settings: Settings) -> Reranker:
+    return Reranker(
+        RerankConfig(
+            model=settings.rerank_model,
+            base_url=settings.rerank_base_url,
+            api_key_env=settings.rerank_api_key_env,
+            pool_k=settings.rerank_pool_k,
+            timeout_s=settings.rerank_timeout_s,
+            price_per_million_tokens=settings.rerank_price_per_million,
+        )
     )
 
 

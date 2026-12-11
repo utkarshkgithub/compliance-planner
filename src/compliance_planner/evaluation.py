@@ -95,10 +95,10 @@ async def queries_for(planner: Planner, scenarios: list[Scenario], cache_path: p
     return {s.id: cache[s.id]["queries"] for s in scenarios}
 
 
-def evaluate_retrieval(planner: Planner, scenarios: list[Scenario], queries: dict[str, list[str]]) -> dict:
+async def evaluate_retrieval(planner: Planner, scenarios: list[Scenario], queries: dict[str, list[str]]) -> dict:
     rows = []
     for s in scenarios:
-        sources: list[Chunk] = planner.retrieve(queries[s.id])
+        sources: list[Chunk] = await planner.select_sources(s.scenario, queries[s.id])
         found = {(c.doc, c.page) for c in sources}
         hits = _gold_hits(s.citations, found)
         rows.append(
