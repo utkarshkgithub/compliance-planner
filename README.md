@@ -1,7 +1,5 @@
 # Compliance Planner
 
-> Engineering exercise, not legal advice.
-
 ## The problem
 
 Indian algorithmic-trading rules are spread over 16 SEBI and NSE documents: circulars, a corrigendum, an FAQ, regulations and their amendments. Some replace older ones, some amend single clauses, and one is of uncertain status. A person asking *"can a fintech place orders for its users through a broker's API with one shared key?"* has to find the right clauses, work out which version is in force, and say what the documents do not settle.
