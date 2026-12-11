@@ -1,5 +1,3 @@
-"""Report conversion and YAML/CSV persistence for `optimize` outputs."""
-
 import csv
 import datetime as dt
 import pathlib
@@ -34,7 +32,6 @@ def to_trial(
     min_quality: float,
     search_cost_usd: float,
 ) -> TrialResult:
-    """Convert an `evaluate_end_to_end` report dict into a `TrialResult`."""
     summary = report["summary"]
     rows = [r for r in report["rows"] if r.get("error") is None]
     halluc_pct = summary.get("hallucination_rate_pct")
@@ -53,9 +50,9 @@ def to_trial(
         cost_per_answer_usd=cost_per_answer,
         p50_ms=int(round(p50_s * 1000)),
         p95_ms=int(round(p95_s * 1000)),
-        scenarios_run=len(rows) if rows else len(report["rows"]),
+        scenarios_run=len(report["rows"]),
         search_cost_usd=round(search_cost_usd, 6),
-        passed=quality >= min_quality,
+        passed=float(summary.get("quality_unrounded", quality)) >= min_quality,
     )
 
 
@@ -91,7 +88,6 @@ def write_selected_yaml(
 
 
 def write_optimize_csv(path: pathlib.Path, outcome: OptimizeOutcome) -> None:
-    """Write every evaluated trial and mark the selected combination in CSV format."""
     path.parent.mkdir(parents=True, exist_ok=True)
     winner_key = (outcome.winner.stage, outcome.winner.combo_key()) if outcome.winner else None
     with path.open("w", newline="", encoding="utf-8") as f:

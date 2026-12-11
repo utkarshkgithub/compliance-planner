@@ -70,13 +70,21 @@ def cmd_eval(args: argparse.Namespace) -> None:
     judge_id = None if args.retrieval_only else resolve_judge(args.judge, list(models), s.models_config_path)
     manifest = load_manifest(s.manifest_path, as_of_date=s.as_of_date)
     scenarios = ev.load_scenarios(pathlib.Path(args.scenarios), set(args.ids.split(",")) if args.ids else None)
+    if not scenarios:
+        raise SystemExit(f"no scenarios match --ids {args.ids!r} in {args.scenarios}")
     if args.resume:
         out = pathlib.Path(args.resume)
     else:
         out = ev.run_dir(pathlib.Path("reports/eval"), args.label + ("-retrieval" if args.retrieval_only else ""))
     partial = out / "end_to_end_rows.partial.jsonl"  # one line per finished scenario, so a stopped run can resume
     done_rows = [json.loads(l) for l in partial.read_text().splitlines() if l.strip()] if partial.exists() else []
-    done_rows = [r for r in done_rows if r["error"] is None]  # failed scenarios are tried again
+    wanted = {sc.id for sc in scenarios}
+    done_rows = [r for r in done_rows if r["error"] is None and r["id"] in wanted]  # failed scenarios are tried again
+    judge_file = out / "judge_model.txt"
+    if judge_id and done_rows and judge_file.exists() and judge_file.read_text().strip() != judge_id:
+        raise SystemExit(f"{out} was judged by {judge_file.read_text().strip()}; resume it with the same judge")
+    if judge_id:
+        judge_file.write_text(judge_id)
 
     async def go() -> dict:
         async with LLMClient() as llm:
@@ -154,20 +162,21 @@ def cmd_load_bench(args: argparse.Namespace) -> None:
     scenarios = ev.load_scenarios(pathlib.Path(args.scenarios), set(args.ids.split(",")) if args.ids else None)
     out = ev.run_dir(pathlib.Path("reports/eval"), args.label + "-load")
 
+    policy = retry_policy(s)
+    if args.rate_limit_max_wait_s is not None:
+        policy = dataclasses.replace(policy, rate_limit_max_wait_s=args.rate_limit_max_wait_s)
+    settings = dataclasses.replace(s, request_timeout_s=args.request_timeout_s) if args.request_timeout_s else s
+
     async def go() -> dict:
         async with LLMClient() as llm:
-            policy = retry_policy(s)
-            if args.rate_limit_max_wait_s is not None:
-                policy = dataclasses.replace(policy, rate_limit_max_wait_s=args.rate_limit_max_wait_s)
             gateway = Gateway(models, {step: chain for step in ("decompose", "plan", "verify")}, llm, CostMeter(s.total_budget_usd), policy)
-            settings = dataclasses.replace(s, request_timeout_s=args.request_timeout_s) if args.request_timeout_s else s
             planner = build_planner(settings, llm, use_cache=False, gateway=gateway)
             return await ev.evaluate_load(planner, gateway, scenarios, args.concurrency, effective_cap(s, None))
 
     report = asyncio.run(go())
     report["summary"]["primary_timeout_s"] = args.primary_timeout_s
-    report["summary"]["rate_limit_max_wait_s"] = args.rate_limit_max_wait_s or s.rate_limit_max_wait_s
-    report["summary"]["request_timeout_s"] = args.request_timeout_s or s.request_timeout_s
+    report["summary"]["rate_limit_max_wait_s"] = policy.rate_limit_max_wait_s
+    report["summary"]["request_timeout_s"] = settings.request_timeout_s
     with (out / "load_rows.jsonl").open("w", encoding="utf-8") as f:
         for row in report["rows"]:
             f.write(json.dumps(row) + "\n")
@@ -337,7 +346,6 @@ def main() -> None:
 
 
 def main_optimize() -> None:
-    """Entry point for the standalone `optimize` CLI command."""
     sys.argv = [sys.argv[0], "optimize", *sys.argv[1:]]
     main()
 

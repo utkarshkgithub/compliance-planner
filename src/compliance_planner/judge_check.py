@@ -37,7 +37,7 @@ def sample_verdicts(report_dir: pathlib.Path, scenarios_path: pathlib.Path, n: i
     missed = [i for i in items if not i["judge_covered"]]
     rng.shuffle(covered)
     rng.shuffle(missed)
-    take_missed = min(len(missed), n // 2)
+    take_missed = min(len(missed), max(n // 2, n - len(covered)))
     picked = missed[:take_missed] + covered[: n - take_missed]
     rng.shuffle(picked)
     return picked

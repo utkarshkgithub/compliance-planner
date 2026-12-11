@@ -1,5 +1,3 @@
-"""Budgeted per-step model search algorithm."""
-
 from collections.abc import Awaitable, Callable
 
 from compliance_planner.evaluation import Scenario, evaluate_end_to_end
@@ -78,7 +76,7 @@ async def optimize_models(
 
     runner = evaluate_fn or _default_eval
     pilot = select_pilot_scenarios(scenarios, sample_size)
-    use_pilot = len(pilot) < len(scenarios)
+    use_pilot = sample_size > 0 and len(pilot) < len(scenarios)
 
     trials: list[TrialResult] = []
     seen: dict[tuple[str, tuple[str, str, str]], TrialResult] = {}
@@ -212,7 +210,6 @@ async def optimize_models(
                     if confirmed or budget_exhausted:
                         break
 
-    # ---- Final winner selection ------------------------------------------------------------------
     # Only a pass on the full eval set meets the bar. A pilot pass is a few scenarios: it can be the
     # best effort when the budget ran out before confirmation, but it is never reported as passing.
     full_trials = [t for t in trials if t.stage == "full"]

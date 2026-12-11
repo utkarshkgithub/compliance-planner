@@ -158,6 +158,7 @@ async def _judge(
 ) -> tuple[list[bool], float]:
     text = ""
     judge_budget = RequestBudget(cap_usd=float("inf"))
+    spent = 0.0
     for _ in range(3):
         res = None
         if meter is not None:
@@ -171,11 +172,12 @@ async def _judge(
             raise
         if meter is not None and res is not None:
             await meter.settle(judge_budget, res, resp.cost_usd, resp.input_tokens, resp.output_tokens)
+        spent += resp.cost_usd
         text = resp.text
         try:
             verdicts = {int(v["id"]): bool(v[key]) for v in _Verdicts.model_validate(extract_json_object(text)).results}
             if all(i in verdicts for i in range(1, n + 1)):
-                return [verdicts[i] for i in range(1, n + 1)], resp.cost_usd
+                return [verdicts[i] for i in range(1, n + 1)], spent
         except (ValueError, KeyError, TypeError):
             pass
     raise RuntimeError(f"judge {judge.id} did not return a verdict for all {n} items; last output: {text[:300]!r}")
@@ -199,6 +201,31 @@ async def evaluate_end_to_end(
     pending = [s for s in scenarios if s.id not in finished]
     sem = asyncio.Semaphore(max(1, concurrency))
 
+    async def _judge_answer(s: Scenario, r: PlanResponse) -> tuple[list[bool], float, list[bool]]:
+        # key points and forbidden statements (judge, one call): statements 1..k are the key
+        # points, k+1.. the statements a correct answer must not make.
+        statements = [k["point"] for k in s.key_points] + list(s.must_not_include)
+        st_text = "\n".join(f"{i}. {t}" for i, t in enumerate(statements, start=1))
+        verdicts, judge_cost = await _judge(
+            llm,
+            judge,
+            JUDGE_COVERAGE_SYSTEM,
+            f"ANSWER:\n{_render_answer(r)}\n\nSTATEMENTS:\n{st_text}",
+            len(statements),
+            "covered",
+            meter=meter,
+        )
+        claims = [(p.step, p.citations) for p in r.plan] + [(f"{n.what} (not allowed)", n.citations) for n in r.not_allowed]
+        supported: list[bool] = []
+        if claims:
+            claim_text = "\n\n".join(
+                f"{i}. CLAIM: {text}\n   QUOTED: " + " | ".join(f'"{c.quote}"' for c in cits)
+                for i, (text, cits) in enumerate(claims, start=1)
+            )
+            supported, cost2 = await _judge(llm, judge, JUDGE_SUPPORT_SYSTEM, claim_text, len(claims), "supported", meter=meter)
+            judge_cost += cost2
+        return verdicts, judge_cost, supported
+
     async def _eval_one(s: Scenario) -> dict:
         async with sem:
             try:
@@ -217,31 +244,22 @@ async def evaluate_end_to_end(
                 return row
             r = result.response
 
-            # key points and forbidden statements (judge, one call): statements 1..k are the key
-            # points, k+1.. the statements a correct answer must not make.
-            statements = [k["point"] for k in s.key_points] + list(s.must_not_include)
-            st_text = "\n".join(f"{i}. {t}" for i, t in enumerate(statements, start=1))
-            verdicts, judge_cost = await _judge(
-                llm,
-                judge,
-                JUDGE_COVERAGE_SYSTEM,
-                f"ANSWER:\n{_render_answer(r)}\n\nSTATEMENTS:\n{st_text}",
-                len(statements),
-                "covered",
-                meter=meter,
-            )
+            try:
+                verdicts, judge_cost, supported = await _judge_answer(s, r)
+            except BudgetExceeded:
+                if stop_on_budget:
+                    raise
+                row = _failed_row(s, RuntimeError("judge: budget exceeded"))
+                if on_row:
+                    on_row(row)
+                return row
+            except Exception as exc:
+                row = _failed_row(s, RuntimeError(f"judge: {type(exc).__name__}: {exc}"))
+                if on_row:
+                    on_row(row)
+                return row
             covered, violated = verdicts[: len(s.key_points)], verdicts[len(s.key_points) :]
-
-            # support of every surviving claim (judge)
             claims = [(p.step, p.citations) for p in r.plan] + [(f"{n.what} (not allowed)", n.citations) for n in r.not_allowed]
-            supported: list[bool] = []
-            if claims:
-                claim_text = "\n\n".join(
-                    f"{i}. CLAIM: {text}\n   QUOTED: " + " | ".join(f'"{c.quote}"' for c in cits)
-                    for i, (text, cits) in enumerate(claims, start=1)
-                )
-                supported, cost2 = await _judge(llm, judge, JUDGE_SUPPORT_SYSTEM, claim_text, len(claims), "supported", meter=meter)
-                judge_cost += cost2
 
             dropped_claims = sum(1 for d in result.dropped if d["kind"] in {"plan_step", "not_allowed"})
             moved_claims = sum(1 for d in result.dropped if d["kind"] == "moved_to_open_questions")
@@ -284,7 +302,14 @@ async def evaluate_end_to_end(
     if concurrency <= 1:
         new_rows = [await _eval_one(s) for s in pending]
     else:
-        new_rows = list(await asyncio.gather(*(_eval_one(s) for s in pending)))
+        tasks = [asyncio.create_task(_eval_one(s)) for s in pending]
+        try:
+            new_rows = list(await asyncio.gather(*tasks))
+        except BaseException:
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
     rows = existing + new_rows
 
     all_rows, rows = rows, [r for r in rows if r["error"] is None]  # rows = answered scenarios
@@ -300,6 +325,7 @@ async def evaluate_end_to_end(
         "failed": [r["id"] for r in all_rows if r["error"] is not None],
         # quality = accuracy x (1 - hallucination rate): one number for comparing runs / model choices
         "quality": round(accuracy * (1 - halluc), 3),
+        "quality_unrounded": accuracy * (1 - halluc),
         "accuracy_pct": _pct([r["accuracy"] for r in all_rows]),
         "accuracy_tuning_set_pct": _pct([r["accuracy"] for r in tuned]),
         "accuracy_holdout_pct": _pct([r["accuracy"] for r in held]),
