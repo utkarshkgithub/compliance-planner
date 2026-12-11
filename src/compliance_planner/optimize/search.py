@@ -213,16 +213,18 @@ async def optimize_models(
                         break
 
     # ---- Final winner selection ------------------------------------------------------------------
+    # Only a pass on the full eval set meets the bar. A pilot pass is a few scenarios: it can be the
+    # best effort when the budget ran out before confirmation, but it is never reported as passing.
     full_trials = [t for t in trials if t.stage == "full"]
     full_passing = [t for t in full_trials if t.passed]
-    all_passing = [t for t in trials if t.passed]
+    pilot_passing_only = [t for t in trials if t.passed and t.stage != "full"]
 
     if full_passing:
         winner: TrialResult | None = min(full_passing, key=rank_passing_key)
-    elif all_passing:
-        winner = min(all_passing, key=rank_passing_key)
     elif full_trials:
         winner = min(full_trials, key=rank_best_effort_key)
+    elif pilot_passing_only:
+        winner = min(pilot_passing_only, key=rank_passing_key)
     elif trials:
         winner = min(trials, key=rank_best_effort_key)
     else:
@@ -234,7 +236,7 @@ async def optimize_models(
         selected_steps=selected_steps,
         fallbacks=fallbacks,
         winner=winner,
-        met_min_quality=bool(winner and winner.passed),
+        met_min_quality=bool(winner and winner.passed and winner.stage == "full"),
         total_search_cost_usd=round(meter.spent_usd, 6),
         budget_exhausted=budget_exhausted,
         trials=trials,

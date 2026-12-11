@@ -283,3 +283,42 @@ def test_optimizer_escalates_on_full_eval_when_pilot_winner_drops_below_bar() ->
     assert outcome.met_min_quality is True
     assert outcome.winner is not None and outcome.winner.stage == "full"
     assert outcome.selected_steps["plan"] == "m2"
+
+
+def test_pilot_only_pass_is_never_reported_as_meeting_the_bar() -> None:
+    models = [_model("m0", 0.05, 0.10), _model("m1", 0.20, 0.60), _model("m2", 0.60, 1.80)]
+    scenarios = _scenarios(6, 2)
+
+    async def fake_eval(steps: dict[str, str], subset: list[Scenario], stage: str) -> TrialResult:
+        # every plan model passes the pilot, none holds up on the full set
+        q = 0.82 if stage == "pilot" else 0.70
+        return TrialResult(stage, dict(steps), q, q, 0.0, 0.01, 100, 200, len(subset), 0.05, q >= 0.8)
+
+    outcome = asyncio.run(
+        optimize_models(
+            models=models, judge=models[-1], scenarios=scenarios, min_quality=0.8,
+            budget_usd=5.0, evaluate_fn=fake_eval, sample_size=4,
+        )
+    )
+    assert outcome.met_min_quality is False
+    assert outcome.winner is not None and outcome.winner.stage == "full"
+
+
+def test_budget_out_before_full_confirmation_is_marked_unmet() -> None:
+    models = [_model("m0", 0.05, 0.10), _model("m1", 0.20, 0.60)]
+    scenarios = _scenarios(6, 2)
+
+    async def fake_eval(steps: dict[str, str], subset: list[Scenario], stage: str) -> TrialResult:
+        if stage == "full":
+            raise BudgetExceeded("search budget spent")
+        return TrialResult(stage, dict(steps), 0.9, 0.9, 0.0, 0.01, 100, 200, len(subset), 0.05, True)
+
+    outcome = asyncio.run(
+        optimize_models(
+            models=models, judge=models[-1], scenarios=scenarios, min_quality=0.8,
+            budget_usd=5.0, evaluate_fn=fake_eval, sample_size=4,
+        )
+    )
+    assert outcome.budget_exhausted is True
+    assert outcome.winner is not None and outcome.winner.stage == "pilot"
+    assert outcome.met_min_quality is False

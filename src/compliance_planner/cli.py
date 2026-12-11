@@ -183,6 +183,8 @@ def cmd_optimize(args: argparse.Namespace) -> None:
     if judge_id not in by_id:
         raise ValueError(f"judge model {judge_id!r} not found in {s.models_config_path}")
     exclude = {x.strip() for x in args.exclude.split(",") if x.strip()} if args.exclude else set()
+    if any(m.id not in exclude | {judge_id} for m in models):
+        exclude.add(judge_id)  # the judge does not grade its own answers, unless it is the only model
 
     def on_trial(trial) -> None:
         status = "PASS" if trial.passed else "FAIL"
