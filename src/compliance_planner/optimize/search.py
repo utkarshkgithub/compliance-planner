@@ -181,16 +181,28 @@ async def optimize_models(
                     confirmed = True
                     break
 
-        # If pilot finalists fell short on the full set, escalate `plan` (then light steps) upward.
+        # If pilot finalists fell short on the full set, escalate `plan` (then light steps) upward,
+        # skipping `plan` models that already scored far worse on pilot (e.g. provider 413/timeout).
         if not confirmed and not budget_exhausted:
             full_trials_so_far = [t for t in trials if t.stage == "full"]
             best_full = min(full_trials_so_far, key=rank_best_effort_key) if full_trials_so_far else None
             if best_full is not None:
+                pilot_best_plan = max(
+                    (t.quality for t in pilot_trials if t.steps["plan"] == best_full.steps["plan"]),
+                    default=best_full.quality,
+                )
+                poor_plan_models = {
+                    t.steps["plan"]
+                    for t in pilot_trials
+                    if t.steps["plan"] != best_full.steps["plan"] and t.quality < pilot_best_plan * 0.5
+                }
                 for step in ("plan", "decompose", "verify"):
                     cur_idx = ordered_ids.index(best_full.steps[step])
                     for idx in range(cur_idx + 1, len(ordered_ids)):
                         if budget_exhausted:
                             break
+                        if step == "plan" and ordered_ids[idx] in poor_plan_models:
+                            continue
                         cand_steps = dict(best_full.steps)
                         cand_steps[step] = ordered_ids[idx]
                         full_res = await run_trial(cand_steps, scenarios, "full")
