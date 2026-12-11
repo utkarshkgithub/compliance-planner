@@ -14,27 +14,6 @@ The project is built incrementally. Each change is measured against a fixed benc
 
 ---
 
-## Progress
-
-| Area | State | Notes |
-|---|---|---|
-| Document ingestion (PDF, DOCX, OCR, struck-through text) | Done | Page-accurate text; OCR only for image-only regions |
-| Precedence of documents (in force / amended / superseded) | Done | Hand-verified `documents/manifest.yaml` |
-| Hybrid retrieval (BM25 + embeddings) | Done | Local, in-memory |
-| Pipeline: decompose → retrieve → plan → verify | Done | Verify = code quote check + one LLM support check per answer |
-| Footnote handling (prior wording of amended clauses) | Done | Layout-based, replaces a regex; see D10 |
-| Response cache for repeated scenarios | Done | Exact match, config-fingerprinted, single-flight; see D11 |
-| `POST /v1/plan` with spec'd JSON and error envelope | Done | |
-| Evaluation set (29 scenarios, 5 held out) and benchmark harness | Done | See [Benchmarks](#benchmarks) |
-| Clause-aware chunking | **Next, decision pending** | Current chunker is measurably weak; see [Open decisions](#open-decisions) |
-| Model gateway: per-model rate limits, retries, fallback chains (on error, rate limit and timeout), request deadline, strict budget caps | Done | Every pipeline call goes through it; load- and failure-tested with real models (see [Parallel load and provider failure](#parallel-load-and-provider-failure)) |
-| Several models from different hosts | Done | Self-hosted `qwen3:8b` plus two hosted OpenAI-compatible endpoints (Qwen3.5-9B, Gemma-4-E4B) |
-| Per-step model selection (`optimize`) | Done | Budgeted search over step combinations writes `config/selected.yaml` and `reports/optimize.csv` |
-| Python client library | Done | `pip install ./client`; sync and async (`compliance_planner_client`), typed models/exceptions, retries |
-| Docker | Done | `docker compose up --build` builds the index into the image and serves the API; verified with and without API keys |
-
----
-
 ## How it works
 
 ```
