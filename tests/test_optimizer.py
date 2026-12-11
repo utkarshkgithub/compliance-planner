@@ -1,5 +1,3 @@
-"""Tests for the budgeted per-step model optimizer (`optimizer.py`)."""
-
 import asyncio
 import csv
 import pathlib

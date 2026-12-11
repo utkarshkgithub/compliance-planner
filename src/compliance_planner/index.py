@@ -74,7 +74,6 @@ def build_index(
     manifest: Manifest,
     embedder: ClauseEmbedder,
 ) -> list[Chunk]:
-    """Extract, embed and write the index in one go."""
     chunks = extract_chunks(docs_dir, manifest)
     vectors = embedder.embed_passages([passage_text(c, manifest) for c in chunks])
     write_index(out_dir, chunks, np.asarray(vectors), embedder.model_name)

@@ -1,5 +1,3 @@
-"""Pilot scenario sampling and fallback chain construction for model optimization."""
-
 from compliance_planner.evaluation import Scenario
 from compliance_planner.optimize.types import TrialResult
 from compliance_planner.pipeline import STEPS

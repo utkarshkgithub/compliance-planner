@@ -1,5 +1,3 @@
-"""Data structures and cost/ranking helpers for per-step model optimization."""
-
 from dataclasses import dataclass
 
 from compliance_planner.llm import ModelConfig
@@ -31,8 +29,6 @@ class TrialResult:
 
 @dataclass(frozen=True)
 class OptimizeOutcome:
-    """Final optimizer selection and complete trial ledger."""
-
     selected_steps: dict[str, str]
     fallbacks: dict[str, list[str]]
     winner: TrialResult | None
