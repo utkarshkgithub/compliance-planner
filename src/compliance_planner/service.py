@@ -1,5 +1,8 @@
 """Wires settings -> manifest, index, models, gateway -> Planner. Used by the CLI and the API."""
 
+import logging
+import pathlib
+
 from compliance_planner.cache import ResponseCache
 from compliance_planner.config import Settings
 from compliance_planner.index import Index
@@ -7,15 +10,28 @@ from compliance_planner.ingestion import ClauseEmbedder
 from compliance_planner.llm import LLMClient, load_models_config
 from compliance_planner.llm.budget import CostMeter
 from compliance_planner.llm.gateway import Gateway, RetryPolicy
-from compliance_planner.pipeline import Planner, chains_for_steps, load_selected
+from compliance_planner.llm.config import ModelConfig
+from compliance_planner.pipeline import Planner, UnknownSelectedModels, chains_for_steps, load_selected
 from compliance_planner.precedence import load_manifest
+
+log = logging.getLogger(__name__)
 
 
 def build_gateway(settings: Settings, llm: LLMClient, meter: CostMeter | None = None) -> Gateway:
     models = load_models_config(settings.models_config_path)
-    chains = chains_for_steps(models, settings.model_id, load_selected(settings.selected_config_path))
+    chains = resolve_chains(models, settings.model_id, settings.selected_config_path)
     meter = meter or CostMeter(total_budget_usd=settings.total_budget_usd)
     return Gateway({m.id: m for m in models}, chains, llm, meter, retry_policy(settings))
+
+
+def resolve_chains(models: list[ModelConfig], model_id: str | None, selected_path: pathlib.Path) -> dict[str, list[str]]:
+    """Per-step chains from selected.yaml; if it names models this models.yaml lacks (someone swapped in
+    their own model set and has not re-run optimize yet), warn and use the configured models instead."""
+    try:
+        return chains_for_steps(models, model_id, load_selected(selected_path))
+    except UnknownSelectedModels as exc:
+        log.warning("ignoring %s: %s; using the models in models.yaml until `optimize` is re-run", selected_path, exc)
+        return chains_for_steps(models, model_id, None)
 
 
 def retry_policy(settings: Settings) -> RetryPolicy:

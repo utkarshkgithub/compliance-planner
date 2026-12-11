@@ -201,3 +201,15 @@ def test_empty_sources_skips_plan_call_and_as_of_date_hides_future_amendments() 
     assert len(llm.prompts) == 1  # decompose only; plan skipped when zero sources retrieved
     assert res.response.open_questions[0].question.startswith("Can a compliant plan")
     assert CORRIGENDUM not in EmptyIndex().search("q", {d for d in past_manifest.docs if past_manifest.in_force(d)})
+
+
+def test_selected_config_for_another_model_set_falls_back_to_configured_models(tmp_path, caplog):
+    from compliance_planner.service import resolve_chains
+
+    a, b = (ModelConfig(i, "openai", "http://x/v1", "", "m", 0, 0, 60, 1000) for i in "ab")
+    sel = tmp_path / "selected.yaml"
+    sel.write_text("steps: {understand: theirs, draft: theirs, verify: theirs}\n")
+    with caplog.at_level("WARNING"):
+        chains = resolve_chains([a, b], None, sel)
+    assert chains == {s: ["a", "b"] for s in STEPS}
+    assert "re-run" in caplog.text

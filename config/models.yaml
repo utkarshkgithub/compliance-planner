@@ -1,31 +1,91 @@
 # Any OpenAI-compatible (Chat Completions) or Anthropic Messages model can be listed here.
-# base_url includes the version prefix (…/v1). API keys come from the env var named in api_key_env.
-# Optional: headers_env {Header-Name: ENV_VAR} adds extra request headers read from env vars.
-# Optional: sampling {temperature, top_p, seed}; unset values are not sent (provider default applies).
-# The first model is used for every pipeline step unless MODEL_ID is set.
+# base_url includes the version prefix (.../v1). API keys come from the env var named in api_key_env
+# (set them in .env; a model whose key is missing is skipped).
+# Optional fields: timeout_s, sampling {temperature, top_p, seed}, extra_body (sent as-is to the
+# provider, e.g. to turn off a reasoning model's hidden thinking), headers_env {Header: ENV_VAR}.
+#
+# These are the candidates `optimize` searched; config/selected.yaml holds its choice per step and
+# nemotron-super is the evaluation judge (JUDGE_MODEL_ID). Replace this list with your own models and
+# re-run `optimize`; no code change is needed. Prices are the providers' published per-token rates.
 models:
-  - id: qwen3-8b-local
+  - id: nemotron-nano
     api: openai
-    base_url: http://localhost:11434/v1     # Ollama: `ollama pull qwen3:8b && ollama serve`
-    api_key_env: ""
-    model: qwen3:8b
-    price_per_million_tokens: {input: 0.0, output: 0.0}
-    limits: {requests_per_minute: 30, tokens_per_minute: 200000}
-    timeout_s: 300
-    sampling: {temperature: 0.6, top_p: 0.95, seed: 42}   # optional; Qwen3 thinking-mode recommendation
+    base_url: https://integrate.api.nvidia.com/v1
+    api_key_env: NVIDIA_API_KEY
+    model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+    price_per_million_tokens: {input: 0.05, output: 0.20}
+    limits: {requests_per_minute: 15, tokens_per_minute: 400000}
+    timeout_s: 180
+    sampling: {temperature: 0.6, top_p: 0.95}
+    extra_body: {chat_template_kwargs: {enable_thinking: false}}
 
-# Hosted examples (uncomment and set keys to use):
-#  - id: small-fast
+  - id: gpt-oss-20b
+    api: openai
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: openai/gpt-oss-20b
+    price_per_million_tokens: {input: 0.17, output: 0.36}
+    limits: {requests_per_minute: 30, tokens_per_minute: 8000}
+    timeout_s: 180
+    sampling: {temperature: 0.6, top_p: 0.95}
+
+  - id: gpt-oss-120b
+    api: openai
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: openai/gpt-oss-120b
+    price_per_million_tokens: {input: 0.33, output: 0.71}
+    limits: {requests_per_minute: 30, tokens_per_minute: 8000}
+    timeout_s: 180
+    sampling: {temperature: 0.6, top_p: 0.95}
+
+  - id: nemotron-ultra
+    api: openai
+    base_url: https://integrate.api.nvidia.com/v1
+    api_key_env: NVIDIA_API_KEY
+    model: nvidia/nemotron-3-ultra-550b-a55b
+    price_per_million_tokens: {input: 0.50, output: 2.50}
+    limits: {requests_per_minute: 6, tokens_per_minute: 400000}
+    timeout_s: 300
+    sampling: {temperature: 0.6, top_p: 0.95}
+    extra_body: {chat_template_kwargs: {enable_thinking: false}}
+
+  - id: qwen3.8-27b
+    api: openai
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: qwen/qwen3.8-27b
+    price_per_million_tokens: {input: 0.80, output: 4.00}
+    limits: {requests_per_minute: 30, tokens_per_minute: 8000}
+    timeout_s: 180
+    sampling: {temperature: 0.6, top_p: 0.95}
+
+  - id: nemotron-super
+    api: openai
+    base_url: https://integrate.api.nvidia.com/v1
+    api_key_env: NVIDIA_API_KEY
+    model: nvidia/nemotron-3.5-super-vl-120b-a12b
+    price_per_million_tokens: {input: 0.15, output: 0.50}
+    limits: {requests_per_minute: 15, tokens_per_minute: 400000}
+    timeout_s: 300
+    sampling: {temperature: 0.0}   # judge: deterministic
+    extra_body: {chat_template_kwargs: {enable_thinking: false}}
+
+# Local model through Ollama (`ollama pull qwen3:8b && ollama serve`):
+#  - id: qwen3-8b-local
 #    api: openai
-#    base_url: https://api.openai.com/v1
-#    api_key_env: SMALL_FAST_KEY
-#    model: gpt-4o-mini
-#    price_per_million_tokens: {input: 0.15, output: 0.60}
-#    limits: {requests_per_minute: 60, tokens_per_minute: 100000}
+#    base_url: http://localhost:11434/v1
+#    api_key_env: ""
+#    model: qwen3:8b
+#    price_per_million_tokens: {input: 0.0, output: 0.0}
+#    limits: {requests_per_minute: 30, tokens_per_minute: 200000}
+#    timeout_s: 300
+#    sampling: {temperature: 0.6, top_p: 0.95, seed: 42}
+# Anthropic Messages API:
 #  - id: reasoner
 #    api: anthropic
 #    base_url: https://api.anthropic.com/v1
-#    api_key_env: REASONER_KEY
+#    api_key_env: ANTHROPIC_API_KEY
 #    model: claude-sonnet-4-5
 #    price_per_million_tokens: {input: 3.00, output: 15.00}
 #    limits: {requests_per_minute: 30, tokens_per_minute: 80000}

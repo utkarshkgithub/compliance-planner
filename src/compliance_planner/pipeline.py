@@ -355,6 +355,10 @@ class Planner:
 STEP_ALIASES = {"understand": "decompose", "draft": "plan"}  # names used by the assignment guide
 
 
+class UnknownSelectedModels(ValueError):
+    """selected.yaml names models the current models.yaml does not define (e.g. a new model set)."""
+
+
 def chains_for_steps(
     models: list[ModelConfig], model_id: str | None = None, selected: dict | None = None
 ) -> dict[str, list[str]]:
@@ -378,7 +382,7 @@ def chains_for_steps(
         chains = {s: [steps[s], *[m for m in fallbacks.get(s, []) if m != steps[s]]] for s in STEPS}
         unknown = {m for c in chains.values() for m in c} - set(ids)
         if unknown:
-            raise ValueError(f"selected config references models not in models.yaml: {sorted(unknown)}")
+            raise UnknownSelectedModels(f"selected config references models not in models.yaml: {sorted(unknown)}")
         return chains
     primary = model_id or ids[0]
     return {s: [primary, *[m for m in ids if m != primary]] for s in STEPS}
