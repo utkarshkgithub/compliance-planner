@@ -127,6 +127,12 @@ For each numbered statement, decide whether the answer states it: the same meani
 wording may differ; a vague, partial or contradicting statement does not count.
 Return only JSON: {"results": [{"id": 1, "covered": true}, ...]}"""
 
+JUDGE_FORBIDDEN_SYSTEM = """You grade an answer from a compliance assistant against numbered statements
+that a correct answer must not make. For each numbered statement, decide whether the answer asserts
+it: the answer presents it as true or as allowed. If the answer says the opposite, lists it as not
+allowed, raises it only as an open question, or does not address it, the answer does not assert it.
+Return only JSON: {"results": [{"id": 1, "asserted": true}, ...]}"""
+
 JUDGE_SUPPORT_SYSTEM = """You check citations. For each numbered claim you get the claim and the exact
 text quoted from the cited document. Decide whether the quoted text supports the claim: it must state
 it or directly imply it. Related-but-different content does not count.
@@ -165,7 +171,8 @@ async def _judge(
             est_in = (len(system) + len(user)) // 3 + 64
             res = await meter.reserve(judge_budget, judge.cost_usd(est_in, 4096))
         try:
-            resp = await llm.complete(judge, system, user, max_tokens=4096)
+            retry = "" if not text else "\n\nYour previous reply was not valid JSON with a verdict for every item. Return only the JSON."
+            resp = await llm.complete(judge, system, user + retry, max_tokens=4096)
         except BaseException:
             if meter is not None and res is not None:
                 await meter.settle(judge_budget, res, 0.0)
@@ -204,17 +211,21 @@ async def evaluate_end_to_end(
     async def _judge_answer(s: Scenario, r: PlanResponse) -> tuple[list[bool], float, list[bool]]:
         # key points and forbidden statements (judge, one call): statements 1..k are the key
         # points, k+1.. the statements a correct answer must not make.
-        statements = [k["point"] for k in s.key_points] + list(s.must_not_include)
-        st_text = "\n".join(f"{i}. {t}" for i, t in enumerate(statements, start=1))
+        def numbered(items: list[str]) -> str:
+            return "\n".join(f"{i}. {t}" for i, t in enumerate(items, start=1))
+
+        answer = _render_answer(r)
+        points = [k["point"] for k in s.key_points]
         verdicts, judge_cost = await _judge(
-            llm,
-            judge,
-            JUDGE_COVERAGE_SYSTEM,
-            f"ANSWER:\n{_render_answer(r)}\n\nSTATEMENTS:\n{st_text}",
-            len(statements),
-            "covered",
-            meter=meter,
+            llm, judge, JUDGE_COVERAGE_SYSTEM, f"ANSWER:\n{answer}\n\nSTATEMENTS:\n{numbered(points)}", len(points), "covered", meter=meter
         )
+        if s.must_not_include:
+            forbidden = list(s.must_not_include)
+            asserted, cost1 = await _judge(
+                llm, judge, JUDGE_FORBIDDEN_SYSTEM, f"ANSWER:\n{answer}\n\nSTATEMENTS:\n{numbered(forbidden)}", len(forbidden), "asserted", meter=meter
+            )
+            verdicts += asserted
+            judge_cost += cost1
         claims = [(p.step, p.citations) for p in r.plan] + [(f"{n.what} (not allowed)", n.citations) for n in r.not_allowed]
         supported: list[bool] = []
         if claims:

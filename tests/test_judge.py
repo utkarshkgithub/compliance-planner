@@ -51,3 +51,41 @@ def test_judge_check_samples_blind_and_scores_agreement(tmp_path):
     (out / "labels.csv").write_text("\n".join(filled) + "\n")
     result = judge_check.agreement(out)
     assert result["items"] == 4 and result["agreement_pct"] == 75.0 and result["disagreements"] == ["1"]
+
+
+def test_forbidden_statements_are_judged_separately_from_key_points():
+    import asyncio
+
+    from compliance_planner import evaluation as ev
+    from compliance_planner.llm import LLMResponse, ModelConfig
+    from compliance_planner.pipeline import PlanResult
+    from compliance_planner.precedence import load_manifest
+    from compliance_planner.schemas import PlanResponse
+
+    seen = []
+
+    class FakeLLM:
+        async def complete(self, cfg, system, user, max_tokens=2048):
+            seen.append((system, user))
+            if "must not make" in system:
+                txt = '{"results": [{"id": 1, "asserted": false}]}'
+            elif "grade an answer" in system:
+                txt = '{"results": [{"id": 1, "covered": true}]}'
+            else:
+                txt = '{"results": [{"id": 1, "supported": true}]}'
+            return LLMResponse(txt, 10, 10, cfg.id, 0.0, 1)
+
+    class FakePlanner:
+        async def run(self, scenario, max_cost_usd):
+            return PlanResult(PlanResponse.model_validate(ANSWER), [], [])
+
+    scenario = ev.Scenario("x1", "a scenario", ("plan",), ({"point": "Register the algo"},), (), (), ("No registration is needed",), False, False)
+    judge = ModelConfig("judge", "openai", "http://x/v1", "", "judge", 1.0, 1.0, 600, 1_000_000)
+    manifest = load_manifest(pathlib.Path(__file__).resolve().parents[1] / "documents" / "manifest.yaml")
+    report = asyncio.run(ev.evaluate_end_to_end(FakePlanner(), FakeLLM(), judge, manifest, [scenario], 1.0))
+
+    row = report["rows"][0]
+    assert row["accuracy"] == 1.0 and row["forbidden_stated"] == []
+    coverage = [u for s, u in seen if "grade an answer" in s and "must not make" not in s]
+    forbidden = [u for s, u in seen if "must not make" in s]
+    assert "No registration is needed" not in coverage[0] and "No registration is needed" in forbidden[0]
