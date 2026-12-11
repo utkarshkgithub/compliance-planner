@@ -1,0 +1,26 @@
+{
+  "label": "baseline",
+  "retrieval": {
+    "source_recall_pct": 91.7,
+    "scenarios_full_recall": 18,
+    "scenarios_scored": 22,
+    "avg_sources": 18,
+    "avg_source_chars": 16842
+  },
+  "end_to_end": {
+    "scenarios": 23,
+    "accuracy_pct": 66.5,
+    "hallucination_rate_pct": 27.7,
+    "pre_verification_unsupported_pct": 44.7,
+    "citation_recall_pct": 62.5,
+    "not_allowed_detection_pct": 90.0,
+    "open_question_detection_pct": 100,
+    "stale_citation_scenarios": 0,
+    "cost_per_answer_usd": 0.0,
+    "avg_input_tokens": 6772,
+    "avg_output_tokens": 1860,
+    "latency_p50_s": 20.1,
+    "latency_p95_s": 37.3
+  },
+  "judge_model": "qwen3-8b"
+}

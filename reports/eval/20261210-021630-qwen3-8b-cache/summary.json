@@ -1,0 +1,23 @@
+{
+  "cold": {
+    "requests": 5,
+    "cost_usd": 0.0,
+    "model_calls": 15,
+    "latency_p50_ms": 24007
+  },
+  "warm": {
+    "requests": 5,
+    "hits": 5,
+    "cost_usd": 0.0,
+    "model_calls": 0,
+    "latency_p50_ms": 0
+  },
+  "burst": {
+    "concurrent_identical_requests": 25,
+    "pipeline_runs": 1,
+    "model_calls": 3,
+    "cost_usd": 0.0,
+    "wall_ms": 36549
+  },
+  "model": null
+}

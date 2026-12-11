@@ -1,0 +1,39 @@
+{
+  "concurrent_requests": 25,
+  "succeeded": 0,
+  "failed": {
+    "LLMProviderError": 25
+  },
+  "wall_s": 80.6,
+  "latency_p50_s": null,
+  "latency_p95_s": null,
+  "chains": [
+    "qwen3.5-9b",
+    "gemma-4-e4b"
+  ],
+  "calls_served_by_fallback": 0,
+  "models": {
+    "qwen3.5-9b": {
+      "attempts": 50,
+      "ok": 50,
+      "errors": {},
+      "max_requests_in_any_60s": 50,
+      "rpm_limit": 60
+    },
+    "gemma-4-e4b": {
+      "attempts": 75,
+      "ok": 0,
+      "errors": {
+        "LLMProviderError": 75
+      },
+      "max_requests_in_any_60s": 60,
+      "rpm_limit": 60
+    }
+  },
+  "rate_limits_respected": true,
+  "token_totals_match": true,
+  "meter_input_tokens": 9132,
+  "meter_output_tokens": 51200,
+  "cost_overruns": 0,
+  "primary_timeout_s": null
+}

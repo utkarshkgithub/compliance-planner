@@ -8,6 +8,25 @@ dist/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
-reports/
-data/
+# Reports: keep optimize.csv and the eval runs cited in README.md; ignore scratch runs
+reports/eval/*
+!reports/eval/20261210-003557-baseline/
+!reports/eval/20261210-012522-run2-verify-fixes/
+!reports/eval/20261210-014313-run3-support-prompt/
+!reports/eval/20261210-014955-layout-footnotes-retrieval/
+!reports/eval/20261210-020111-layout-footnotes-e2e/
+!reports/eval/20261210-021630-qwen3-8b-cache/
+!reports/eval/20261210-022356-normal-load/
+!reports/eval/20261210-022759-normal-load/
+!reports/eval/20261210-023109-normal-load/
+!reports/eval/20261210-023508-timeout-fallback-load/
+!reports/eval/20261210-024808-timeout-fallback-load/
+!reports/eval/20261210-102754-rl-before-load/
+!reports/eval/20261210-103845-rl-after-load/
+!reports/eval/20261210-135607-nv-baseline-lightning/
+!reports/eval/20261210-215343-nv-draft-ultra/
+reports/eval/*/*.partial.jsonl
+# Built or downloaded at ingest / image build
+data/index/
+data/fastembed/
 config/*.local.yaml

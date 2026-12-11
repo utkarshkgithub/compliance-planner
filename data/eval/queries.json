@@ -1,0 +1,350 @@
+{
+  "s01": {
+    "scenario": "A stockbroker wants to let its retail clients run their own Python strategies through its trading API. What must it do?",
+    "queries": [
+      "A stockbroker wants to let its retail clients run their own Python strategies through its trading API. What must it do?",
+      "SEBI regulations on stockbroker API usage for retail clients running Python strategies",
+      "Technical controls required for SEBI-compliant trading APIs (static IP, API keys, order tagging)",
+      "SEBI rules on client obligations for algorithmic trading via broker APIs",
+      "Prohibited activities in SEBI-regulated algorithmic trading by retail clients",
+      "Registration requirements for stockbrokers offering API-based algorithmic trading",
+      "SEBI guidelines on algo strategy registration and order execution via third-party APIs"
+    ]
+  },
+  "s02": {
+    "scenario": "A research analyst wants to sell a strategy whose logic is hidden from subscribers and that places orders for them automatically, through several brokers. How can this be done compliantly?",
+    "queries": [
+      "A research analyst wants to sell a strategy whose logic is hidden from subscribers and that places orders for them automatically, through several brokers. How can this be done compliantly?",
+      "SEBI regulations on algo provider registration for hidden strategy execution",
+      "NSE rules on API-based automated order placement through multiple brokers",
+      "Prohibited activities in SEBI guidelines for algorithmic trading with hidden logic",
+      "Client disclosure obligations for research analysts selling automated trading strategies",
+      "Technical controls required for algo registration and order tagging under SEBI",
+      "Broker empanelment requirements for cross-broker automated trading systems"
+    ]
+  },
+  "s03": {
+    "scenario": "A fintech app with no SEBI registration wants to place orders for its users through a broker's API using one shared API key. Is this possible, and if not, what is the nearest compliant setup?",
+    "queries": [
+      "A fintech app with no SEBI registration wants to place orders for its users through a broker's API using one shared API key. Is this possible, and if not, what is the nearest compliant setup?",
+      "SEBI regulations on API key usage for order placement by unregistered fintech apps",
+      "Requirements for algo providers and stock brokers under SEBI for API-based trading",
+      "Prohibition on shared API keys in SEBI guidelines for algorithmic trading",
+      "Technical controls (static IP, order tagging) mandated by SEBI for API trading",
+      "Client disclosure obligations for fintech apps using broker APIs under SEBI rules",
+      "SEBI registration requirements for entities using broker APIs to execute trades"
+    ]
+  },
+  "s04": {
+    "scenario": "An algo provider wants to get empanelled with NSE. It has ISO 27001 certification in progress but no CMM or SOC certifications. Can it apply now, and what does it need?",
+    "queries": [
+      "An algo provider wants to get empanelled with NSE. It has ISO 27001 certification in progress but no CMM or SOC certifications. Can it apply now, and what does it need?",
+      "NSE empanelment criteria for algorithmic trading providers",
+      "Required certifications for algo provider NSE registration",
+      "Technical controls for algo provider API access under NSE rules",
+      "Prohibited activities for algo providers under SEBI regulations",
+      "Client disclosure obligations for algo trading platforms",
+      "ISO 27001 certification acceptance for NSE algo provider empanelment"
+    ]
+  },
+  "s05": {
+    "scenario": "A research analyst whose clients are mostly institutional investors asks whether it must keep call recordings of its conversations with these clients.",
+    "queries": [
+      "A research analyst whose clients are mostly institutional investors asks whether it must keep call recordings of its conversations with these clients.",
+      "SEBI regulations on recording client conversations for research analysts",
+      "SEBI rules regarding record-keeping for institutional client communications",
+      "Prohibited activities in client communications under SEBI IMC Regulations",
+      "Technical controls for recording client calls in SEBI guidelines",
+      "Client-facing obligations for research analysts under SEBI",
+      "SEBI Research Analysts' Guidelines on documentation and record-keeping"
+    ]
+  },
+  "s06": {
+    "scenario": "An empanelled algo provider wants to give static IPs to its ordinary retail subscribers by classifying them as 'tech-savvy' clients, so their orders bypass its own platform. Is this allowed?",
+    "queries": [
+      "An empanelled algo provider wants to give static IPs to its ordinary retail subscribers by classifying them as 'tech-savvy' clients, so their orders bypass its own platform. Is this allowed?",
+      "SEBI regulations on assigning static IPs to retail clients by algo providers",
+      "Prohibition on bypassing algo provider platforms for order execution under NSE rules",
+      "Technical controls for static IPs in algo trading: API keys, order tagging, and IP registration",
+      "Client classification as 'tech-savvy' and its impact on access to algo trading systems",
+      "SEBI/NSE requirements for algo providers enabling retail clients to bypass their platforms",
+      "Obligations of algo providers regarding client-facing technical access and order routing"
+    ]
+  },
+  "s07": {
+    "scenario": "A retail investor paid a freelance developer to build a trading algo and wants to run it through the broker's API from his own static IP as a 'tech-savvy' client. Can he?",
+    "queries": [
+      "A retail investor paid a freelance developer to build a trading algo and wants to run it through the broker's API from his own static IP as a 'tech-savvy' client. Can he?",
+      "SEBI regulations on retail investors using broker APIs for algorithmic trading",
+      "Requirements for freelance developers creating trading algorithms for clients",
+      "Broker API rules for static IP whitelisting and technical controls",
+      "Prohibited activities in algorithmic trading under SEBI/NSE guidelines",
+      "Registration requirements for algo providers and client obligations",
+      "SEBI rules on algo registration, order tagging, and static IP restrictions"
+    ]
+  },
+  "s08": {
+    "scenario": "A tech-savvy retail investor has a registered algo of his own and wants to let a friend use it on the friend's trading account.",
+    "queries": [
+      "A tech-savvy retail investor has a registered algo of his own and wants to let a friend use it on the friend's trading account.",
+      "SEBI regulations on sharing registered algorithms with third-party trading accounts",
+      "NSE rules for empanelment of users accessing algo-trading via API on their own accounts",
+      "Prohibited activities under SEBI for unauthorized use of registered algorithms by non-registered users",
+      "Technical controls required for API-based algo execution on third-party accounts (static IP, order tagging)",
+      "Client obligations for retail investors allowing friends to use their registered algorithms",
+      "SEBI guidelines on algo provider responsibilities when algorithms are used by unregistered users"
+    ]
+  },
+  "s09": {
+    "scenario": "A broker wants its API algo clients to be able to send market orders, and IOC orders in the commodity segment. Is this permitted?",
+    "queries": [
+      "A broker wants its API algo clients to be able to send market orders, and IOC orders in the commodity segment. Is this permitted?",
+      "SEBI regulations on market orders and IOC orders in commodity segment for API algo clients",
+      "Registration requirements for brokers, algo providers, and API clients in commodity trading",
+      "Technical controls (API keys, static IP, order tagging) for commodity order execution",
+      "Prohibited activities for algo trading in commodity segment under SEBI/NSE rules",
+      "Client disclosure obligations for brokers using API algo clients in commodity trading",
+      "SEBI/NSE guidelines on order types (market, IOC) in commodity segment for registered brokers"
+    ]
+  },
+  "s10": {
+    "scenario": "A stockbroker missed all of SEBI's glide-path milestones for the retail algo framework. In February 2026 it wants to onboard new retail clients for API-based algo trading.",
+    "queries": [
+      "A stockbroker missed all of SEBI's glide-path milestones for the retail algo framework. In February 2026 it wants to onboard new retail clients for API-based algo trading.",
+      "SEBI regulations on onboarding retail clients for API-based algo trading post-glide-path milestones (February 2026)",
+      "Registration requirements for stockbrokers offering retail algo trading via API under SEBI guidelines",
+      "Prohibited activities in SEBI's retail algo framework for API-based trading (February 2026)",
+      "Technical controls mandated by SEBI for API keys, static IP, and order tagging in retail algo trading",
+      "Algo registration and empanelment rules for stockbrokers under SEBI's retail algo framework",
+      "Client-facing obligations for SEBI-regulated retail algo trading via API (February 2026)"
+    ]
+  },
+  "s11": {
+    "scenario": "A broker wants to host the server that routes its clients' API orders to the exchange on a cloud region in Singapore to save cost.",
+    "queries": [
+      "A broker wants to host the server that routes its clients' API orders to the exchange on a cloud region in Singapore to save cost.",
+      "SEBI regulations on hosting API servers abroad for order routing",
+      "NSE empanelment requirements for cloud infrastructure in Singapore",
+      "Technical controls for API order tagging and static IP under SEBI",
+      "Prohibited activities in cross-border algorithmic trading under SEBI/NSE",
+      "Client disclosure obligations for API-based trading in SEBI guidelines",
+      "Data localization rules for API order routing in SEBI/NSE frameworks"
+    ]
+  },
+  "s12": {
+    "scenario": "A broker providing API trading wants to match buy and sell orders between its own API clients internally before sending the rest to the exchange.",
+    "queries": [
+      "A broker providing API trading wants to match buy and sell orders between its own API clients internally before sending the rest to the exchange.",
+      "SEBI algo trading rules internal order matching between API clients",
+      "NSE API trading regulations order routing to exchange",
+      "SEBI prohibited activities for broker internal order execution",
+      "Technical controls for API keys static IP order tagging SEBI NSE",
+      "Broker registration requirements for API trading and algo providers",
+      "Client obligations for transparent order matching via API SEBI"
+    ]
+  },
+  "s13": {
+    "scenario": "A broker wants to build its own algo strategies in-house and offer them to its retail clients. What does it need to do?",
+    "queries": [
+      "A broker wants to build its own algo strategies in-house and offer them to its retail clients. What does it need to do?",
+      "SEBI algo trading regulations: registration requirements for brokers offering in-house algo strategies to retail clients",
+      "SEBI rules on algo provider registration and empanelment with NSE for in-house strategy distribution",
+      "SEBI technical controls for API-based algo trading: static IP, API key management, and order tagging requirements",
+      "SEBI client disclosure obligations for brokers offering retail access to in-house algo strategies",
+      "SEBI prohibited activities in algo trading: manipulation, insider trading, and unfair practices for in-house strategies",
+      "NSE guidelines on algo strategy registration and execution for brokers providing retail algo access"
+    ]
+  },
+  "s14": {
+    "scenario": "An algo provider wants to change the logic of a black-box algo that is already registered with the exchange.",
+    "queries": [
+      "An algo provider wants to change the logic of a black-box algo that is already registered with the exchange.",
+      "SEBI regulations on modifying logic of registered black-box algorithm",
+      "Exchange rules for updating registered algorithmic trading strategies",
+      "Prohibited activities under SEBI for altering algorithmic trading logic",
+      "Technical controls required for changing registered algorithmic strategies",
+      "Client disclosure obligations for algo logic modifications under SEBI",
+      "Registration requirements for algo providers modifying existing algorithms"
+    ]
+  },
+  "s15": {
+    "scenario": "A research analyst wants to charge an individual client Rs 2,00,000 a year and collect two years of fees in advance.",
+    "queries": [
+      "A research analyst wants to charge an individual client Rs 2,00,000 a year and collect two years of fees in advance.",
+      "SEBI (Research Analysts) Regulations 2014: Registration requirements for research analysts and fee collection rules",
+      "SEBI (Prohibition of Fraudulent and Unfair Trade Practices) Regulations 2018: Provisions on advance fee collection by research analysts",
+      "SEBI (Subsidiary Legislations) Order 2018: Client disclosure obligations for research analysts charging fees",
+      "SEBI (Research Analysts) Regulations 2014: Restrictions on advance payment terms for client services",
+      "SEBI (Listing Obligations and Disclosure Requirements) Regulations 2015: Applicability to research analysts' fee structures",
+      "SEBI (Prohibition of Fraudulent and Unfair Trade Practices) Regulations 2018: Prohibition on undisclosed advance fee collection"
+    ]
+  },
+  "s16": {
+    "scenario": "A research analyst wants to use AI tools to generate research recommendations for its clients. What are its obligations?",
+    "queries": [
+      "A research analyst wants to use AI tools to generate research recommendations for its clients. What are its obligations?",
+      "SEBI regulations on AI tools for research analysts",
+      "Algo provider registration requirements under SEBI",
+      "Prohibited activities in AI-generated research recommendations",
+      "Technical controls for AI-driven research systems (API keys, static IP)",
+      "Client disclosure obligations for AI-based research recommendations",
+      "SEBI guidelines on transparency and accountability for algorithmic research"
+    ]
+  },
+  "s17": {
+    "scenario": "An algo provider was provisionally empanelled but could not complete its ISO 27001 certification within the 3-month window. What happens to its empanelment?",
+    "queries": [
+      "An algo provider was provisionally empanelled but could not complete its ISO 27001 certification within the 3-month window. What happens to its empanelment?",
+      "SEBI regulations on algo provider empanelment and ISO 27001 certification deadlines",
+      "Consequences of failing ISO 27001 certification for algo provider empanelment",
+      "SEBI rules on revoking algo provider empanelment for non-compliance",
+      "Technical controls required for algo providers under NSE regulations",
+      "Prohibited activities for algo providers without ISO 27001 certification",
+      "Client obligations when algo provider empanelment is suspended or revoked"
+    ]
+  },
+  "s18": {
+    "scenario": "A fintech wants to offer copy-trading: when a lead trader places an order, the same order is automatically placed in all followers' broker accounts via API. How can it do this compliantly?",
+    "queries": [
+      "A fintech wants to offer copy-trading: when a lead trader places an order, the same order is automatically placed in all followers' broker accounts via API. How can it do this compliantly?",
+      "SEBI algorithmic trading regulations for copy trading and API order execution",
+      "NSE API trading guidelines for automated order replication across accounts",
+      "SEBI registration requirements for algo providers and stock brokers in copy trading",
+      "Prohibited activities in SEBI algorithmic trading rules for automated order replication",
+      "Technical controls for API keys, static IP, and order tagging in SEBI regulations",
+      "Client disclosure obligations for copy trading platforms under SEBI regulations"
+    ]
+  },
+  "s19": {
+    "scenario": "How much does NSE charge an algo provider for empanelment, and how long does empanelment take?",
+    "queries": [
+      "How much does NSE charge an algo provider for empanelment, and how long does empanelment take?",
+      "NSE algo provider empanelment fees and processing time",
+      "SEBI regulations on algo provider registration charges",
+      "NSE guidelines for algo trading empanelment duration",
+      "Fee structure for algo provider registration with NSE",
+      "Timeline for NSE algo provider empanelment approval",
+      "Technical requirements for algo provider empanelment with NSE"
+    ]
+  },
+  "s20": {
+    "scenario": "An Indian broker wants to offer retail algo trading on crypto derivatives listed on an offshore exchange through its API.",
+    "queries": [
+      "An Indian broker wants to offer retail algo trading on crypto derivatives listed on an offshore exchange through its API.",
+      "SEBI regulations on algorithmic trading for crypto derivatives on offshore exchanges",
+      "Registration requirements for Indian brokers offering API-based algo trading on offshore crypto exchanges",
+      "Prohibited activities in algorithmic trading under SEBI and NSE guidelines",
+      "Technical controls for API trading: API keys, static IP, order tagging, and algo registration under SEBI",
+      "Client disclosure obligations for retail algo trading on offshore crypto derivatives",
+      "SEBI empanelment requirements for algo providers and research analysts in cross-border crypto trading"
+    ]
+  },
+  "s21": {
+    "scenario": "A retail client sends orders through the broker's API at about 5 orders per second without registering the strategy. How must the broker handle and tag these orders?",
+    "queries": [
+      "A retail client sends orders through the broker's API at about 5 orders per second without registering the strategy. How must the broker handle and tag these orders?",
+      "SEBI algorithmic trading rules on order tagging for unregistered strategies via API",
+      "NSE regulations on API order frequency limits and technical controls",
+      "SEBI requirements for broker client-facing obligations in API trading",
+      "Prohibited activities in unregistered algorithmic trading via broker APIs",
+      "Technical controls for API order tagging and static IP requirements under SEBI",
+      "Broker responsibilities for monitoring and handling unregistered high-frequency API orders"
+    ]
+  },
+  "s22": {
+    "scenario": "A person who also gives paid advice on cryptocurrency and gold wants to register as a part-time research analyst.",
+    "queries": [
+      "A person who also gives paid advice on cryptocurrency and gold wants to register as a part-time research analyst.",
+      "SEBI (Research Analysts) Regulations 2022: Part-time registration requirements for research analysts providing paid advice on cryptocurrency and gold",
+      "SEBI (Investment Advisers) Regulations 2018: Registration obligations for paid cryptocurrency/gold advice and conflict of interest disclosures",
+      "SEBI (Prohibition of Fraudulent and Unfair Trade Practices Relating to Cryptocurrency) Regulations 2023: Prohibited activities for advisors offering crypto-related advice",
+      "SEBI Guidelines on Client Obligations: Disclosure requirements for dual roles as research analyst and investment adviser",
+      "SEBI API Trading Rules: Technical controls (order tagging, static IP) for algo/API-based advice on cryptocurrency and gold",
+      "SEBI (Registration of Research Analysts) Regulations: Empanelment criteria for part-time analysts providing paid advisory services"
+    ]
+  },
+  "s23": {
+    "scenario": "What operational rules apply to a retail client's API static IP and API sessions at a broker?",
+    "queries": [
+      "What operational rules apply to a retail client's API static IP and API sessions at a broker?",
+      "SEBI regulations on API static IP requirements for retail clients",
+      "NSE rules for API session management in retail trading",
+      "Prohibited activities related to API static IP and sessions under SEBI",
+      "Technical controls (API keys, static IP) for retail client API sessions",
+      "Client-facing obligations for API usage in retail trading",
+      "Registration requirements for brokers handling retail API sessions"
+    ]
+  },
+  "s24": {
+    "scenario": "An empanelled algo provider wants to host black-box strategies created by several independent research analysts on its own platform and offer them to retail clients.",
+    "queries": [
+      "An empanelled algo provider wants to host black-box strategies created by several independent research analysts on its own platform and offer them to retail clients.",
+      "SEBI algo provider registration for hosting black-box strategies",
+      "Research analyst empanelment requirements for strategy creation",
+      "NSE API trading restrictions for retail client order execution",
+      "Prohibition on unregistered black-box algo deployment under SEBI",
+      "Technical controls for algo platform: static IP, API keys, order tagging",
+      "Client disclosure obligations for algo-based investment products"
+    ]
+  },
+  "s25": {
+    "scenario": "Which NSE circular currently governs the order types allowed for algo orders, such as market orders, and under which clause?",
+    "queries": [
+      "Which NSE circular currently governs the order types allowed for algo orders, such as market orders, and under which clause?",
+      "NSE circular on algorithmic trading order types and permitted order types",
+      "NSE clause specifying allowed order types for algorithmic trading",
+      "NSE restrictions on market orders in algorithmic trading",
+      "NSE guidelines for algo order types and technical controls",
+      "NSE circular regulating order types for algorithmic trading platforms",
+      "NSE clause prohibiting specific order types in algorithmic trading"
+    ]
+  },
+  "s26": {
+    "scenario": "Retail clients trade through a broker using an algo platform built by an empanelled vendor and hosted on the broker's infrastructure. Whose static IP must be used?",
+    "queries": [
+      "Retail clients trade through a broker using an algo platform built by an empanelled vendor and hosted on the broker's infrastructure. Whose static IP must be used?",
+      "SEBI regulations on static IP requirements for algo platforms hosted by brokers",
+      "NSE rules requiring static IP for empanelled algo vendors",
+      "SEBI guidelines on API usage and static IP for registered entities",
+      "Prohibited activities related to static IP in algorithmic trading",
+      "Client-facing obligations regarding static IP for algo trading",
+      "Technical controls for order tagging and API keys in SEBI/NSE regulations"
+    ]
+  },
+  "s27": {
+    "scenario": "A retail client used an AI chatbot to write the code for their trading strategy and now wants to be treated as a tech-savvy investor with their own static IP. Do they qualify?",
+    "queries": [
+      "A retail client used an AI chatbot to write the code for their trading strategy and now wants to be treated as a tech-savvy investor with their own static IP. Do they qualify?",
+      "SEBI regulations defining eligibility criteria for tech-savvy investors with static IP",
+      "Rules on algorithmic trading code generation via AI chatbots and algo provider registration",
+      "NSE technical controls for static IP addresses in retail client trading systems",
+      "SEBI obligations for client-facing disclosures when using AI-generated trading strategies",
+      "Prohibited activities for retail investors using third-party AI tools in algorithmic trading",
+      "Requirements for algo registration and API key management under SEBI/NSE guidelines"
+    ]
+  },
+  "s28": {
+    "scenario": "Does an individual tech-savvy retail client running their own algo have to take part in the exchange's monthly mock trading sessions?",
+    "queries": [
+      "Does an individual tech-savvy retail client running their own algo have to take part in the exchange's monthly mock trading sessions?",
+      "Are retail clients required to participate in exchange mock trading sessions when using self-developed algorithms?",
+      "What are the SEBI/NSE rules on mock trading session participation for retail algo users?",
+      "Does SEBI mandate algo registration for retail clients using their own algorithms?",
+      "What technical controls (API keys, static IPs) are needed for retail algo trading?",
+      "Are there prohibitions on retail clients using unregistered algorithms without mock session participation?",
+      "What client obligations exist for retail algo users regarding mock trading sessions?"
+    ]
+  },
+  "s29": {
+    "scenario": "A broker wants to build a TWAP execution algo in-house and offer it to its retail API clients. What does it need to do?",
+    "queries": [
+      "A broker wants to build a TWAP execution algo in-house and offer it to its retail API clients. What does it need to do?",
+      "SEBI algorithmic trading regulations for in-house algo development and offering via API",
+      "SEBI registration requirements for stock brokers offering algorithmic trading services",
+      "Prohibited activities in algorithmic trading under SEBI (NSE) guidelines",
+      "Technical controls for API-based algo trading: static IP, API keys, order tagging",
+      "SEBI client disclosure obligations for retail API users of in-house algorithms",
+      "Algo provider empanelment criteria under SEBI for TWAP execution strategies"
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+{"id": "s01", "ok": true, "latency_ms": 551309, "cost_usd": 0.0, "input_tokens": 10073, "output_tokens": 2438, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s02", "ok": true, "latency_ms": 490364, "cost_usd": 0.0, "input_tokens": 9939, "output_tokens": 1678, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s03", "ok": true, "latency_ms": 498490, "cost_usd": 0.0, "input_tokens": 7719, "output_tokens": 2286, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s04", "ok": true, "latency_ms": 565047, "cost_usd": 0.0, "input_tokens": 17138, "output_tokens": 3399, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s05", "ok": true, "latency_ms": 374495, "cost_usd": 0.0, "input_tokens": 6806, "output_tokens": 2052, "models": ["qwen3-8b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s06", "ok": true, "latency_ms": 550168, "cost_usd": 0.0, "input_tokens": 7802, "output_tokens": 1638, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s07", "ok": true, "latency_ms": 491606, "cost_usd": 0.0, "input_tokens": 8683, "output_tokens": 2141, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s08", "ok": true, "latency_ms": 375449, "cost_usd": 0.0, "input_tokens": 8128, "output_tokens": 2496, "models": ["qwen3-8b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s09", "ok": true, "latency_ms": 434331, "cost_usd": 0.0, "input_tokens": 8771, "output_tokens": 1431, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s10", "ok": true, "latency_ms": 491324, "cost_usd": 0.0, "input_tokens": 7177, "output_tokens": 1917, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s11", "ok": true, "latency_ms": 484787, "cost_usd": 0.0, "input_tokens": 7393, "output_tokens": 816, "models": ["gemma-4-e4b", "gemma-4-e4b", "qwen3-8b"]}
+{"id": "s12", "ok": true, "latency_ms": 434970, "cost_usd": 0.0, "input_tokens": 8215, "output_tokens": 2165, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s13", "ok": true, "latency_ms": 503285, "cost_usd": 0.0, "input_tokens": 8696, "output_tokens": 1690, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s14", "ok": true, "latency_ms": 496884, "cost_usd": 0.0, "input_tokens": 7502, "output_tokens": 1424, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s15", "ok": true, "latency_ms": 499124, "cost_usd": 0.0, "input_tokens": 8800, "output_tokens": 2421, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s16", "ok": true, "latency_ms": 498326, "cost_usd": 0.0, "input_tokens": 10542, "output_tokens": 1838, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s17", "ok": true, "latency_ms": 549185, "cost_usd": 0.0, "input_tokens": 7161, "output_tokens": 799, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s18", "ok": true, "latency_ms": 550322, "cost_usd": 0.0, "input_tokens": 7894, "output_tokens": 1644, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s19", "ok": true, "latency_ms": 490058, "cost_usd": 0.0, "input_tokens": 9439, "output_tokens": 1458, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s20", "ok": true, "latency_ms": 492682, "cost_usd": 0.0, "input_tokens": 9602, "output_tokens": 2674, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s21", "ok": true, "latency_ms": 434327, "cost_usd": 0.0, "input_tokens": 7619, "output_tokens": 2362, "models": ["qwen3-8b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s22", "ok": true, "latency_ms": 434966, "cost_usd": 0.0, "input_tokens": 8477, "output_tokens": 2090, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s23", "ok": true, "latency_ms": 498001, "cost_usd": 0.0, "input_tokens": 8642, "output_tokens": 3031, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s24", "ok": true, "latency_ms": 549141, "cost_usd": 0.0, "input_tokens": 7424, "output_tokens": 1505, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}
+{"id": "s25", "ok": true, "latency_ms": 433040, "cost_usd": 0.0, "input_tokens": 8680, "output_tokens": 1056, "models": ["gemma-4-e4b", "gemma-4-e4b", "gemma-4-e4b"]}

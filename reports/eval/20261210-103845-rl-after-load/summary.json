@@ -1,0 +1,42 @@
+{
+  "concurrent_requests": 40,
+  "succeeded": 40,
+  "failed": {},
+  "wall_s": 205.6,
+  "latency_p50_s": 127.6,
+  "latency_p95_s": 196.8,
+  "chains": [
+    "nemotron-lightning",
+    "nemotron-bolt"
+  ],
+  "calls_served_by_fallback": 66,
+  "calls_diverted_at_rate_limit": {
+    "nemotron-lightning": 29
+  },
+  "models": {
+    "nemotron-lightning": {
+      "attempts": 78,
+      "ok": 58,
+      "errors": {
+        "LLMRateLimited": 20
+      },
+      "max_requests_in_any_60s": 20,
+      "rpm_limit": 20
+    },
+    "nemotron-bolt": {
+      "attempts": 66,
+      "ok": 66,
+      "errors": {},
+      "max_requests_in_any_60s": 20,
+      "rpm_limit": 20
+    }
+  },
+  "rate_limits_respected": true,
+  "token_totals_match": true,
+  "meter_input_tokens": 361815,
+  "meter_output_tokens": 78811,
+  "cost_overruns": 0,
+  "primary_timeout_s": null,
+  "rate_limit_max_wait_s": 5.0,
+  "request_timeout_s": 300.0
+}

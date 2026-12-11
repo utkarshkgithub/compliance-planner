@@ -1,0 +1,10 @@
+{
+  "label": "layout-footnotes",
+  "retrieval": {
+    "source_recall_pct": 91.7,
+    "scenarios_full_recall": 18,
+    "scenarios_scored": 22,
+    "avg_sources": 18,
+    "avg_source_chars": 16609
+  }
+}

@@ -1,0 +1,23 @@
+{"id": "s01", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 19937}
+{"id": "s02", "gold_recall": 0.5, "missed": ["09_NSE_2025-11-03_Retail-Algo-FAQ.pdf", "03_NSE_2025-05-05_Implementation-Standards.pdf"], "sources": 18, "source_chars": 18000}
+{"id": "s03", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 14489}
+{"id": "s04", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 16826}
+{"id": "s05", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 19003}
+{"id": "s06", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 22614}
+{"id": "s07", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 15655}
+{"id": "s08", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 19322}
+{"id": "s09", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 13751}
+{"id": "s10", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 18852}
+{"id": "s11", "gold_recall": 0.5, "missed": ["16_SEBI_2026-06_Trading-Software-and-2FA.pdf"], "sources": 18, "source_chars": 11478}
+{"id": "s12", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 13710}
+{"id": "s13", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 16319}
+{"id": "s14", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 12138}
+{"id": "s15", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 23147}
+{"id": "s16", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 14029}
+{"id": "s17", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 11143}
+{"id": "s18", "gold_recall": 0.5, "missed": ["05_NSE_2025-07-22_Annexure-I_Operational-Modalities.pdf"], "sources": 18, "source_chars": 19627}
+{"id": "s19", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 10068}
+{"id": "s20", "gold_recall": null, "missed": [], "sources": 18, "source_chars": 19920}
+{"id": "s21", "gold_recall": 0.6666666666666666, "missed": ["05_NSE_2025-07-22_Annexure-I_Operational-Modalities.pdf"], "sources": 18, "source_chars": 15830}
+{"id": "s22", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 22079}
+{"id": "s23", "gold_recall": 1.0, "missed": [], "sources": 18, "source_chars": 19437}

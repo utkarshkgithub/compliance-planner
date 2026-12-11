@@ -1,0 +1,40 @@
+{"id": "s01", "ok": true, "latency_ms": 241959, "cost_usd": 0.0, "input_tokens": 9509, "output_tokens": 3089, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s02", "ok": true, "latency_ms": 542051, "cost_usd": 0.0, "input_tokens": 14278, "output_tokens": 3892, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-bolt", "nemotron-lightning"]}
+{"id": "s03", "ok": true, "latency_ms": 580053, "cost_usd": 0.0, "input_tokens": 22113, "output_tokens": 5368, "models": ["nemotron-lightning", "nemotron-bolt", "nemotron-lightning", "nemotron-bolt", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s04", "ok": true, "latency_ms": 241914, "cost_usd": 0.0, "input_tokens": 10300, "output_tokens": 2518, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s05", "ok": true, "latency_ms": 482113, "cost_usd": 0.0, "input_tokens": 9936, "output_tokens": 1505, "models": ["nemotron-lightning", "nemotron-bolt", "nemotron-lightning"]}
+{"id": "s06", "ok": true, "latency_ms": 482023, "cost_usd": 0.0, "input_tokens": 8029, "output_tokens": 1506, "models": ["nemotron-lightning", "nemotron-bolt", "nemotron-lightning"]}
+{"id": "s07", "ok": true, "latency_ms": 361675, "cost_usd": 0.0, "input_tokens": 8498, "output_tokens": 1724, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s08", "ok": true, "latency_ms": 361679, "cost_usd": 0.0, "input_tokens": 8436, "output_tokens": 2050, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s09", "ok": true, "latency_ms": 542448, "cost_usd": 0.0, "input_tokens": 8107, "output_tokens": 1089, "models": ["nemotron-lightning", "nemotron-bolt", "nemotron-lightning"]}
+{"id": "s10", "ok": true, "latency_ms": 482411, "cost_usd": 0.0, "input_tokens": 8223, "output_tokens": 2887, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s11", "ok": true, "latency_ms": 558733, "cost_usd": 0.0, "input_tokens": 10726, "output_tokens": 3096, "models": ["nemotron-lightning", "nemotron-bolt", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s12", "ok": true, "latency_ms": 242335, "cost_usd": 0.0, "input_tokens": 9324, "output_tokens": 3443, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s13", "ok": true, "latency_ms": 242340, "cost_usd": 0.0, "input_tokens": 9136, "output_tokens": 3283, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s14", "ok": true, "latency_ms": 361852, "cost_usd": 0.0, "input_tokens": 7862, "output_tokens": 1952, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s15", "ok": true, "latency_ms": 566892, "cost_usd": 0.0, "input_tokens": 16320, "output_tokens": 4646, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s16", "ok": true, "latency_ms": 241768, "cost_usd": 0.0, "input_tokens": 8733, "output_tokens": 1792, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s17", "ok": true, "latency_ms": 481884, "cost_usd": 0.0, "input_tokens": 7453, "output_tokens": 1120, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s18", "ok": true, "latency_ms": 362439, "cost_usd": 0.0, "input_tokens": 9300, "output_tokens": 2382, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s19", "ok": true, "latency_ms": 481768, "cost_usd": 0.0, "input_tokens": 9529, "output_tokens": 1542, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s20", "ok": true, "latency_ms": 362314, "cost_usd": 0.0, "input_tokens": 16209, "output_tokens": 4780, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s21", "ok": true, "latency_ms": 482628, "cost_usd": 0.0, "input_tokens": 8606, "output_tokens": 3501, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s22", "ok": true, "latency_ms": 421476, "cost_usd": 0.0, "input_tokens": 7634, "output_tokens": 592, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s23", "ok": true, "latency_ms": 302138, "cost_usd": 0.0, "input_tokens": 8460, "output_tokens": 3350, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s24", "ok": true, "latency_ms": 421950, "cost_usd": 0.0, "input_tokens": 8997, "output_tokens": 2592, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s25", "ok": true, "latency_ms": 301130, "cost_usd": 0.0, "input_tokens": 6129, "output_tokens": 306, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s26", "ok": true, "latency_ms": 421904, "cost_usd": 0.0, "input_tokens": 6343, "output_tokens": 1944, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s27", "ok": true, "latency_ms": 542407, "cost_usd": 0.0, "input_tokens": 8855, "output_tokens": 1669, "models": ["nemotron-lightning", "nemotron-bolt", "nemotron-lightning"]}
+{"id": "s28", "ok": true, "latency_ms": 421872, "cost_usd": 0.0, "input_tokens": 10108, "output_tokens": 2485, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s29", "ok": true, "latency_ms": 542017, "cost_usd": 0.0, "input_tokens": 8505, "output_tokens": 1689, "models": ["nemotron-lightning", "nemotron-bolt", "nemotron-lightning"]}
+{"id": "s01", "ok": true, "latency_ms": 482907, "cost_usd": 0.0, "input_tokens": 9371, "output_tokens": 3009, "models": ["nemotron-lightning", "nemotron-bolt", "nemotron-lightning"]}
+{"id": "s02", "ok": true, "latency_ms": 482072, "cost_usd": 0.0, "input_tokens": 8944, "output_tokens": 3439, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s03", "ok": true, "latency_ms": 302096, "cost_usd": 0.0, "input_tokens": 7990, "output_tokens": 2740, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s04", "ok": true, "latency_ms": 482162, "cost_usd": 0.0, "input_tokens": 8954, "output_tokens": 2765, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s05", "ok": true, "latency_ms": 302575, "cost_usd": 0.0, "input_tokens": 8353, "output_tokens": 2352, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s06", "ok": true, "latency_ms": 481938, "cost_usd": 0.0, "input_tokens": 15534, "output_tokens": 3624, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-bolt", "nemotron-lightning"]}
+{"id": "s07", "ok": true, "latency_ms": 542822, "cost_usd": 0.0, "input_tokens": 10301, "output_tokens": 1736, "models": ["nemotron-lightning", "nemotron-bolt", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s08", "ok": true, "latency_ms": 543207, "cost_usd": 0.0, "input_tokens": 25738, "output_tokens": 6423, "models": ["nemotron-lightning", "nemotron-bolt", "nemotron-lightning", "nemotron-bolt", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s09", "ok": true, "latency_ms": 422446, "cost_usd": 0.0, "input_tokens": 7216, "output_tokens": 969, "models": ["nemotron-lightning", "nemotron-bolt", "nemotron-lightning"]}
+{"id": "s10", "ok": true, "latency_ms": 549609, "cost_usd": 0.0, "input_tokens": 6930, "output_tokens": 1390, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
+{"id": "s11", "ok": true, "latency_ms": 422102, "cost_usd": 0.0, "input_tokens": 8914, "output_tokens": 2826, "models": ["nemotron-lightning", "nemotron-lightning", "nemotron-lightning"]}
