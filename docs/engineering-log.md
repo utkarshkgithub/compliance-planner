@@ -18,7 +18,7 @@ A running record of what failed, why it failed, and what I changed. Entries are 
 
 **What failed.** The original design stored chunks in Neo4j and walked "amended-by" edges.
 
-**Why.** About 2,000 chunks fit in memory. The only graph query I needed was a one-hop lookup that a dictionary does. The database also meant one more service to run for every test and every reviewer.
+**Why.** About 2,000 chunks fit in memory. The only graph query I needed was a one-hop lookup that a dictionary does. The database also meant one more service to run for every test and every deployment.
 
 **What I did.** I replaced it with `chunks.jsonl` + `embeddings.npy`, BM25 plus cosine similarity fused by reciprocal rank, and amendment lookups from the manifest.
 
