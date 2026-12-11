@@ -53,7 +53,7 @@ class Manifest:
         d = self.docs[file]
         parts = [f"{d.issuer} {d.kind.replace('_', ' ')} dated {d.date}"]
         for a in d.amended_by:
-            if self.docs[a.by].date <= self.as_of:
+            if self.in_force(a.by):
                 parts.append(f"amended by {a.by} ({a.scope}); the amending document prevails on conflict")
         for sub in d.subordinate_to:
             if self.docs[sub].date <= self.as_of:
@@ -80,7 +80,7 @@ def load_manifest(path: str | pathlib.Path, as_of_date: str | None = None) -> Ma
         raise ValueError(f"manifest {p} must define 'as_of' and a 'documents' list")
     as_of = as_of_date or (raw["as_of"].isoformat() if isinstance(raw["as_of"], dt.date) else str(raw["as_of"]))
     try:
-        dt.date.fromisoformat(as_of)
+        as_of = dt.datetime.strptime(as_of, "%Y-%m-%d").date().isoformat()
     except ValueError as exc:
         raise ValueError(f"manifest {p}: invalid as_of date {as_of!r} (expected YYYY-MM-DD)") from exc
     docs: dict[str, DocInfo] = {}

@@ -62,3 +62,15 @@ def test_bad_manifest_and_as_of_date_give_clear_errors(tmp_path) -> None:
         load_manifest(tmp_path / "missing.yaml")
     with pytest.raises(ValueError, match="invalid as_of date"):
         load_manifest(DOCS / "manifest.yaml", as_of_date="bad-date")
+
+
+def test_as_of_must_be_a_plain_calendar_date(tmp_path) -> None:
+    import shutil
+
+    from compliance_planner.precedence import load_manifest
+
+    m = tmp_path / "manifest.yaml"
+    shutil.copy("documents/manifest.yaml", m)
+    for bad in ("20250801", "2025-W31-5"):
+        with pytest.raises(ValueError, match="as_of"):
+            load_manifest(m, as_of_date=bad)

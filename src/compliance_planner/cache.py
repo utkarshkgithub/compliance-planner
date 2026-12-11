@@ -72,7 +72,9 @@ class ResponseCache(Generic[T]):
         while len(self._entries) > self.max_entries:
             self._entries.popitem(last=False)
 
-    async def get_or_compute(self, key: str, compute: Callable[[], Awaitable[T]]) -> tuple[T, bool]:
+    async def get_or_compute(
+        self, key: str, compute: Callable[[], Awaitable[T]], rerun_on: tuple[type[Exception], ...] = ()
+    ) -> tuple[T, bool]:
         """Return (value, from_cache). Runs `compute` at most once per key at a time."""
         if not self.enabled:
             return await compute(), False
@@ -81,7 +83,15 @@ class ResponseCache(Generic[T]):
             return value, True
         if (pending := self._inflight.get(key)) is not None:
             self.stats.coalesced += 1
-            return await asyncio.shield(pending), True
+            try:
+                return await asyncio.shield(pending), True
+            except asyncio.CancelledError:
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    raise
+            except rerun_on:
+                pass
+            return await compute(), False
 
         self.stats.misses += 1
         future: asyncio.Future[T] = asyncio.get_running_loop().create_future()

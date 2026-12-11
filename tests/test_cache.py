@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from compliance_planner.cache import ResponseCache
+from compliance_planner.llm.budget import BudgetExceeded
 
 
 def test_hit_after_miss_and_whitespace_normalisation() -> None:
@@ -83,3 +84,27 @@ def test_ttl_expiry_lru_eviction_and_disable(monkeypatch) -> None:
         return "x"
 
     assert asyncio.run(off.get_or_compute("k", compute)) == ("x", False)
+
+
+def test_a_waiting_request_runs_itself_when_the_first_one_fails() -> None:
+    cache: ResponseCache[str] = ResponseCache()
+    started = asyncio.Event()
+
+    async def leader() -> str:
+        started.set()
+        await asyncio.sleep(0.01)
+        raise BudgetExceeded("cap of the first request hit")
+
+    async def follower() -> str:
+        return "answer"
+
+    async def go():
+        key = cache.key("A broker wants API access.", "cfg")
+        first = asyncio.create_task(cache.get_or_compute(key, leader))
+        await started.wait()
+        second = await cache.get_or_compute(key, follower, rerun_on=(BudgetExceeded,))
+        with pytest.raises(BudgetExceeded):
+            await first
+        return second
+
+    assert asyncio.run(go()) == ("answer", False)

@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 
 from compliance_planner.cache import ResponseCache, fingerprint
 from compliance_planner.index import Chunk, Index
-from compliance_planner.llm import ModelConfig, extract_json_object
+from compliance_planner.llm import LLMError, ModelConfig, extract_json_object
 from compliance_planner.llm.budget import BudgetExceeded, RequestBudget
 from compliance_planner.llm.gateway import Gateway
 from compliance_planner.precedence import Manifest
@@ -149,7 +149,7 @@ class Planner:
             return await self._run(scenario, max_cost_usd)
         started = time.perf_counter()
         key = self._cache.key(scenario, self.config_fingerprint)
-        result, hit = await self._cache.get_or_compute(key, lambda: self._run(scenario, max_cost_usd))
+        result, hit = await self._cache.get_or_compute(key, lambda: self._run(scenario, max_cost_usd), rerun_on=(BudgetExceeded,))
         if not hit:
             return result
         # A cached answer costs nothing for this request: report this request's own usage.
@@ -188,7 +188,6 @@ class Planner:
         )
         return PlanResult(response=response, sources=sources, dropped=dropped)
 
-    # ---- steps ---------------------------------------------------------------------------------
     async def decompose(self, scenario: str, ledger: RequestBudget | None = None) -> list[str]:
         """Scenario -> search queries (the scenario itself is always the first query)."""
         ledger = ledger or RequestBudget(cap_usd=float("inf"))
@@ -292,8 +291,8 @@ class Planner:
         )
         try:
             verdicts = await self._call_json("verify", SUPPORT_SYSTEM, text, _Verdicts, ledger, 2048)
-        except ModelOutputError:
-            dropped.append({"kind": "support_check_failed"})
+        except (ModelOutputError, BudgetExceeded, LLMError) as exc:
+            dropped.append({"kind": "support_check_failed", "reason": type(exc).__name__})
             return
         unsupported = {v.id for v in verdicts.results if not v.supported}
 
@@ -321,7 +320,6 @@ class Planner:
                 kept_na.append(n)
         response.plan, response.not_allowed = kept_plan, kept_na
 
-    # ---- LLM helper ----------------------------------------------------------------------------
     async def _call_json(
         self,
         step: str,
@@ -348,7 +346,7 @@ class Planner:
                         f"({str(exc)[:300]}). Return only the JSON object."
                     )
             failed.append(resp.model_id)
-            if not any(m.id not in failed for m in self._gateway.chain(step)):
+            if not any(m.id not in failed and self._gateway.usable(m) for m in self._gateway.chain(step)):
                 raise ModelOutputError(f"{step}: no model returned valid JSON (tried {failed})")
 
 
