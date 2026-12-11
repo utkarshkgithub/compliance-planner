@@ -119,7 +119,7 @@ Raw rows: `reports/eval/20261210-135607-nv-baseline-lightning/`, `reports/eval/2
 | pilot (6) | Nemotron Nano | Nemotron Ultra | Nemotron Nano | 0.80 | 1.6% | 0.0110 | 46 / 89 s |
 | **full (29)** | **Nemotron Nano** | **Nemotron Ultra** | **Nemotron Nano** | **0.85** | **0.0%** | **0.0102** | **46 / 92 s** |
 
-13 combinations were tried for $1.02 of the $5 budget; the full table is `reports/optimize.csv` and the choice is `config/selected.yaml`. Drafting is about 91% of the cost of an answer, so the cheap model keeps the short structured steps. Against Nemotron Ultra on every step ($0.0124 per answer, quality 0.72, from an earlier search over a different model set with the same prices, `reports/optimize-nvidia-only.csv`), the selection costs 17% less at higher quality. That earlier search spent $4.69 and found no combination at 0.80 (best 0.77); it is kept as an example of the search reporting a miss honestly.
+13 combinations were tried for $1.02 of the $5 budget; the full table is `reports/optimize-first-search.csv` and the choice at the time was written to `config/selected.yaml`. Drafting is about 91% of the cost of an answer, so the cheap model keeps the short structured steps. Against Nemotron Ultra on every step ($0.0124 per answer, quality 0.72, from an earlier search over a different model set with the same prices, `reports/optimize-nvidia-only.csv`), the selection costs 17% less at higher quality. That earlier search spent $4.69 and found no combination at 0.80 (best 0.77); it is kept as an example of the search reporting a miss honestly.
 
 If `config/models.yaml` is replaced by another model set, `selected.yaml` no longer matches it: the service logs a warning and uses the configured models until `optimize` is re-run.
 

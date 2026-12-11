@@ -85,7 +85,7 @@ Each row is a question we tested, on the 24 tuning scenarios unless noted, with 
 
 The reranker stays in the code as an optional step. Setting `JINA_API_KEY` turns it on, for anyone who values the higher citation recall and lower hallucination rate over the small extra cost.
 
-Earlier model searches (NVIDIA-only, OpenAI-only, and the first mixed search) are in `reports/optimize*.csv`. They used different judges and versions of the evaluation set, so they are not comparable with the table above. The full run history is in [docs/benchmark-history.md](docs/benchmark-history.md).
+The search that chose these models is `reports/optimize.csv`. Earlier searches (NVIDIA-only, OpenAI-only, and the first mixed search) are in the other `reports/optimize-*.csv` files. They used different judges and versions of the evaluation set, so they are not comparable with the table above. The full run history is in [docs/benchmark-history.md](docs/benchmark-history.md).
 
 ## What limits quality, and how to improve it
 

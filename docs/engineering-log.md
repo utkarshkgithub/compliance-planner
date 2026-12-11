@@ -182,7 +182,7 @@ Replaying the baseline's rejected citations, 23 of 29 now pass. The 6 still reje
 
 **Next.** Drop the models that cannot return structured JSON reliably (`step-5-preview`, `inkling-2-mini`) and introduce Groq-hosted reasoning models (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`) verified against the live API key, noting Groq's `8,000` TPM free-tier ceiling makes it usable for `understand`/`verify` while `nemotron-ultra` remains needed for 10k-token `draft` calls.
 
-**Follow-up.** After dropping those two models and adding `gpt-oss-20b`, `gpt-oss-120b` and `qwen3.8-27b`, the search passed: Nemotron Nano (understand) + Nemotron Ultra (draft) + Nemotron Nano (verify) reached quality 0.85 on all 29 scenarios (0.0% hallucination, $0.0102 per answer), after 13 combinations and $1.02 of the $5 budget (`reports/optimize.csv`, `config/selected.yaml`).
+**Follow-up.** After dropping those two models and adding `gpt-oss-20b`, `gpt-oss-120b` and `qwen3.8-27b`, the search passed: Nemotron Nano (understand) + Nemotron Ultra (draft) + Nemotron Nano (verify) reached quality 0.85 on all 29 scenarios (0.0% hallucination, $0.0102 per answer), after 13 combinations and $1.02 of the $5 budget (`reports/optimize-first-search.csv`, `config/selected.yaml`).
 
 ### 21. A pilot pass could be reported as meeting the bar
 
