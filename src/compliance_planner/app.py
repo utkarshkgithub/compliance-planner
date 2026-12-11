@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 import logging
+import math
 import time
 import uuid
 
@@ -54,7 +55,6 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Compliance Planner", version="0.1.0", lifespan=lifespan)
 
-# exception -> (HTTP status, error type)
 _ERRORS: list[tuple[type[Exception], int, str]] = [
     (BudgetExceeded, 402, "budget_exceeded"),
     (NoModelAvailable, 503, "service_unavailable"),
@@ -67,8 +67,18 @@ _ERRORS: list[tuple[type[Exception], int, str]] = [
 ]
 
 
-def _error(status: int, kind: str, message: str) -> JSONResponse:
-    return JSONResponse(status_code=status, content={"error": {"type": kind, "message": message}})
+def _error(status: int, kind: str, message: str, headers: dict[str, str] | None = None) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"error": {"type": kind, "message": message}}, headers=headers)
+
+
+def _error_for(exc: Exception) -> JSONResponse:
+    for cls, status, kind in _ERRORS:
+        if isinstance(exc, cls):
+            retry_after = getattr(exc, "retry_after", None)
+            headers = {"Retry-After": str(max(1, math.ceil(retry_after)))} if status == 429 and retry_after else None
+            return _error(status, kind, str(exc), headers)
+    log.exception("unhandled error request_id=%s", request_id_var.get(), exc_info=exc)
+    return _error(500, "internal_error", "internal server error")
 
 
 @app.middleware("http")
@@ -77,7 +87,10 @@ async def _request_id_middleware(request: Request, call_next) -> Response:
     token = request_id_var.set(req_id)
     started = time.perf_counter()
     try:
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            response = _error_for(exc)
         response.headers["X-Request-ID"] = req_id
         log.info(
             "%s %s status=%d latency_ms=%d request_id=%s",
@@ -105,11 +118,7 @@ async def _http_error(_req: Request, exc: StarletteHTTPException) -> JSONRespons
 
 @app.exception_handler(Exception)
 async def _any_error(_req: Request, exc: Exception) -> JSONResponse:
-    for cls, status, kind in _ERRORS:
-        if isinstance(exc, cls):
-            return _error(status, kind, str(exc))
-    log.exception("unhandled error request_id=%s", request_id_var.get())
-    return _error(500, "internal_error", "internal server error")
+    return _error_for(exc)
 
 
 @app.get("/health")

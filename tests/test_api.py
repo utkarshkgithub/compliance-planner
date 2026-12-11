@@ -107,3 +107,15 @@ def test_bad_env_config_gives_clear_errors(monkeypatch) -> None:
     monkeypatch.setenv("AS_OF_DATE", "2026/12/09")
     with pytest.raises(ValueError, match="AS_OF_DATE"):
         load_settings()
+
+
+def test_error_responses_keep_the_request_id_and_retry_after() -> None:
+    from compliance_planner.llm import LLMRateLimited
+
+    r = _client(StubPlanner(BudgetExceeded("cap hit"))).post(
+        "/v1/plan", json={"scenario": "A broker wants to offer APIs."}, headers={"X-Request-ID": "abc"}
+    )
+    assert (r.status_code, r.headers.get("X-Request-ID")) == (402, "abc")
+    r = _client(StubPlanner(LLMRateLimited("busy", retry_after=2.5))).post("/v1/plan", json={"scenario": "A broker wants to offer APIs."})
+    assert (r.status_code, r.headers.get("Retry-After")) == (429, "3")
+    assert r.headers.get("X-Request-ID")
