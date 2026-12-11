@@ -1,0 +1,13 @@
+stage,understand,draft,verify,quality,accuracy,hallucination_rate,cost_per_answer_usd,p50_ms,p95_ms,scenarios_run,search_cost_usd,passed,selected
+pilot,gpt-5-nano,gpt-5-nano,gpt-5-nano,0.403,0.5,0.194,0.001299,25100,27800,6,0.013081,False,False
+pilot,gpt-5-nano,gpt-4o-mini,gpt-5-nano,0.164,0.189,0.133,0.001626,28700,30000,6,0.010651,False,False
+pilot,gpt-5-nano,gpt-5.4-nano,gpt-5-nano,0.416,0.422,0.016,0.004426,38100,40600,6,0.029149,False,False
+pilot,gpt-4o-mini,gpt-5.4-nano,gpt-5-nano,0.589,0.597,0.014,0.00468,48200,62900,6,0.035746,False,False
+pilot,gpt-5.4-nano,gpt-5.4-nano,gpt-5-nano,0.484,0.5,0.033,0.005755,46100,254000,6,0.041667,False,False
+pilot,gpt-5-nano,gpt-5.4-nano,gpt-4o-mini,0.331,0.353,0.061,0.004847,75500,83600,6,0.031606,False,False
+pilot,gpt-5-nano,gpt-5.4-nano,gpt-5.4-nano,0.647,0.658,0.018,0.004428,45400,59000,6,0.033369,False,False
+full,gpt-5-nano,gpt-5.4-nano,gpt-5.4-nano,0.589,0.594,0.009,0.004836,55600,96000,24,0.138334,False,False
+full,gpt-4o-mini,gpt-5.4-nano,gpt-5-nano,0.679,0.697,0.025,0.004392,37400,57100,24,0.135335,False,False
+full,gpt-5.4-nano,gpt-5.4-nano,gpt-5-nano,0.656,0.683,0.041,0.005043,30400,50300,24,0.152214,False,False
+full,gpt-4o-mini,gpt-5.4-nano,gpt-4o-mini,0.684,0.694,0.015,0.004525,40700,65800,24,0.138144,False,True
+full,gpt-4o-mini,gpt-5.4-nano,gpt-5.4-nano,0.68,0.694,0.019,0.004715,25700,37200,24,0.14167,False,False

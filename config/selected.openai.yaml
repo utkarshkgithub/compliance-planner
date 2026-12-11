@@ -1,0 +1,26 @@
+generated_at: '2026-12-11T09:26:36Z'
+min_quality: 0.8
+met_min_quality: false
+steps:
+  understand: gpt-4o-mini
+  draft: gpt-5.4-nano
+  verify: gpt-4o-mini
+fallbacks:
+  understand:
+  - gpt-5.4-nano
+  - gpt-5-nano
+  draft:
+  - gpt-5-nano
+  - gpt-4o-mini
+  verify:
+  - gpt-5.4-nano
+  - gpt-5-nano
+metrics:
+  judge_model: gpt-4.1-mini
+  stage: full
+  quality: 0.684
+  accuracy: 0.694
+  hallucination_rate: 0.015
+  cost_per_answer_usd: 0.004525
+  p50_ms: 40700
+  p95_ms: 65800
