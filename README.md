@@ -1,48 +1,128 @@
 # Compliance Planner
 
-Compliance Planner answers business questions about Indian algorithmic-trading rules. Given a scenario, such as *"a fintech wants to place orders for its users through a broker's API with one shared key"*, it returns three lists, each grounded in 16 SEBI and NSE documents:
-
-- **Plan**: the steps and conditions that make the scenario compliant.
-- **Not allowed**: anything the rules forbid, with the nearest allowed alternative.
-- **Open questions**: points the documents do not settle.
-
-Every plan step and every "not allowed" item carries citations (document, page, verbatim quote). Where documents conflict, the rule currently in force wins, and the answer names the document it relied on.
-
-The project is built incrementally. Each change is measured against a fixed benchmark before it is kept. This README is the running record of what exists, why it was built that way, and what the numbers say.
-
 > Engineering exercise, not legal advice.
 
----
+## The problem
 
-## How it works
+Indian algorithmic-trading rules are spread over 16 SEBI and NSE documents: circulars, a corrigendum, an FAQ, regulations and their amendments. Some replace older ones, some amend single clauses, and one is of uncertain status. A person asking *"can a fintech place orders for its users through a broker's API with one shared key?"* has to find the right clauses, work out which version is in force, and say what the documents do not settle.
 
-```
-documents/ ──ingest──► data/index/  (chunks.jsonl + embeddings.npy)
-documents/manifest.yaml  (which document is in force, which amends which)
+Compliance Planner answers such a scenario with three lists:
 
-POST /v1/plan
-  1. decompose  (LLM)   scenario → 3–6 search queries
-  2. retrieve   (local) BM25 + cosine, fused by reciprocal rank; superseded documents excluded;
-                        passages from amending documents pulled in next to the passages they amend
-  3. plan       (LLM)   JSON plan / not_allowed / open_questions, citing sources by label (S1, S2…)
-  4. verify     (code)  label → document + page resolved by the system; quote must appear in the
-                        cited passage; claims left without a valid citation are removed
-```
+- **Plan**: the steps and conditions that make the scenario compliant.
+- **Not allowed**: what the rules forbid, with the nearest allowed alternative.
+- **Open questions**: points the documents do not settle.
 
-**Why these stages.**
+Every plan step and every "not allowed" item carries a citation: document, page and a verbatim quote. Where documents conflict, the rule in force wins and the answer names the document it relied on.
 
-- **Decompose.** A scenario usually involves several actors and activities, for example a research analyst, a black-box algo and several brokers. A single query against the whole scenario reliably misses some of the rules. Splitting it into focused queries is cheap and widens recall.
-- **Retrieve.** Retrieval uses no LLM, so it is deterministic, free and fast. Two signals are combined because they fail differently: keyword search finds exact terms ("static IP", "10 OPS"), while embeddings find paraphrases ("hidden strategy logic" → "black box").
-- **Plan.** The model never writes a document name or a page number. It cites a source label, and the system maps the label back to the document and page. This removes invented filenames and page numbers by construction.
-- **Verify.** Verification is plain string matching, so it cannot itself hallucinate. A quote is accepted if it appears in the cited passage, either exactly or with small PDF-extraction noise. The text returned to the user is always copied from the document, never from the model.
+![The web UI showing a plan with citations](docs/images/web-ui.png)
 
-**Precedence is data, not inference.** The corpus is fixed and small (16 files). Who supersedes or amends whom is recorded once in `documents/manifest.yaml`, checked against each document's own wording ("replaces", "shall stand revised", the FAQ disclaimer), and covered by tests.
+## How we tackle it
 
-The alternative was an earlier heuristic module, about 300 lines of regex over cover pages. It was removed. A single wrong guess there silently hides a rule that is in force, and the guesses could not be audited.
+![Architecture: documents are ingested into a search index; a request goes through understand, retrieve, draft and verify; every model call passes through one gateway](docs/images/architecture.png)
 
-Superseded versions (10 → 11, 13 → 14) are never retrieved. Amended documents carry a note in the prompt naming the amending document and saying that it prevails.
+| Step | What happens | Uses a model? |
+|---|---|---|
+| 1. Understand | The scenario is split into 3–6 focused search queries. | Yes, a mid-size one |
+| 2. Retrieve | Keyword search (BM25) and embedding search are fused. Superseded documents are never searched. An optional reranker then picks the 18 passages most relevant to the scenario. | No (the reranker is a small hosted scoring model) |
+| 3. Draft | The model writes the three lists from those passages only, citing each by its label (S1, S2…) with a short quote. | Yes, the strongest one |
+| 4. Verify | Code turns each label into a document and page and checks that the quote really is on that page. A model then checks that each quote supports its claim; unsupported claims become open questions. | Code, then a small model |
 
----
+Every model call goes through one gateway that enforces rate limits, retries, timeouts, fallback to another model, and a hard cost cap per request.
+
+## Why this works
+
+- **The model never writes a document name or page number.** It cites a label; the system resolves it. Invented citations are impossible by construction, and the quote check is plain string matching, so it cannot hallucinate either.
+- **Which rule is in force is data, not a guess.** A hand-checked manifest (`documents/manifest.yaml`) records which document replaces or amends which. Superseded versions are never retrieved; amended passages arrive with a note naming the amending document.
+- **Each step uses the cheapest model that does it well.** Drafting is most of an answer's cost and decides its quality, so it gets the strong model and the two short steps get cheap ones. The `optimize` command searches this assignment under a budget.
+- **Nothing is kept unless it was measured.** Every change below was tested on a fixed set of 29 scenarios before it was adopted or dropped.
+
+## What the results show
+
+All 29 scenarios, the same models (Qwen3.8-27B to understand, Nemotron Ultra to draft, Nemotron Nano to verify), judged by a fixed model that is never a candidate. Each cell is the mean over full runs, with the individual runs in brackets.
+
+| | Without reranker (3 runs) | With reranker (2 runs) |
+|---|---|---|
+| Needed pages that reach the draft model | 86.9% | **93.8%** |
+| **Quality** | 0.764 (0.797, 0.727, 0.767) | 0.745 (0.798, 0.692) |
+| Accuracy, all 29 | 78.2% (81.4, 74.5, 78.7) | 75.3% (81.1, 69.5) |
+| Accuracy, 24 tuning scenarios | 78.5% (81.0, 72.7, 81.9) | 78.2% (83.5, 72.8) |
+| Accuracy, 5 held-out scenarios | 76.6% (83.3, 83.3, 63.3) | 61.6% (70.0, 53.3) |
+| Hallucination rate | 2.4% (2.2, 2.4, 2.5) | 1.0% (1.7, 0.3) |
+| Citation recall | 75.5% (78.0, 75.0, 73.5) | 82.6% (83.9, 81.2) |
+| Cost per answer | $0.0105 ($0.0107, $0.0101, $0.0108) | $0.0110 ($0.0114, $0.0106) |
+| Latency p50 | 67 s (69 s, 66 s, 68 s) | 61 s (60 s, 62 s) |
+| Latency p95 | 130 s (116 s, 149 s, 124 s) | 142 s (188 s, 95 s) |
+
+**How to read it.**
+
+- **The 0.80 target was not met on all 29 scenarios.** The mean is 0.764 without the reranker and 0.745 with it. The best single run of each reached 0.797 and 0.798. On the 24 tuning scenarios alone, the model search measured 0.807.
+- **The reranker does what it was built for, but answers did not get better.** It lifts the needed pages reaching the model from 86.9% to 93.8%, raises citation recall from 75.5% to 82.6% and halves the hallucination rate. Quality stayed within the spread between identical runs.
+- **Identical runs differ by up to 0.07 to 0.10.** A difference of 0.02 between the two columns is not a result.
+- **Almost nothing is invented.** Between 1% and 2.4% of final claims are not supported by their own quote, and every citation's page is filled in by the system.
+
+Quality is accuracy × (1 − hallucination rate). The target was 0.80.
+
+## Choices we made
+
+Each row is a question we tested, on the 24 tuning scenarios unless noted, with the same judge. Identical runs differ by 0.05 to 0.10, so smaller differences are not treated as real.
+
+| Question | What we measured | Decision |
+|---|---|---|
+| Which model for each step? | A budgeted search over 5 models tried 12 combinations for $1.19. Only Qwen3.8-27B (understand) / Nemotron Ultra (draft) / Nemotron Nano (verify) passed on the full tuning set: 0.807. | Adopted. It differs from the failing Nano / Ultra / Nano only in the model that writes the search queries. |
+| Is a needed page missing from search, or dropped later? | Every gold page is in the top 20 results of some query. Ten were lost when results were cut to 18. | The problem is selection, so add a reranker. |
+| Does a reranker help? | Needed pages reaching the model: 87% → 94% with the same 18 passages, in 1.5 s. On all 29 scenarios, quality 0.745 with it against 0.764 without; citation recall and hallucination improved. | Kept as an optional step, off by default: it fixes retrieval but did not raise quality. |
+| How many passages? | 12 reranked: 0.778. 18: 0.805. 24: 0.810. Twelve uses 35% fewer input tokens. | 18. Twelve passages cost about 16% less per answer ($0.0091 reranked, $0.0088 unranked) but quality on all 29 scenarios fell to 0.698 and 0.662. |
+| Does model "thinking" help? | With a 2,000-token thinking budget: +0.014, 42% more output tokens, about 60% slower. Uncapped thinking overran the output limit and broke the JSON. | Not adopted. |
+| Should the draft prompt ask for everything, or for what decides the case? | "Put the deciding requirements first": 0.790 against 0.769. | Kept; the gain is small. |
+| Do page-bounded chunks hurt? | 10% of passages are cut by a page break, but the cut breaks one sentence, 1.4% of the text sent. Two different fixes gave no change. | Chunking unchanged; every citation keeps an exact page. |
+| Is retrieval the ceiling? | With every gold page handed to the model, accuracy is 0.84. | No. The remaining loss is the model leaving out facts it was given. |
+| Sampling temperature per model? | Not tested. All answering models run at 0.6; vendors recommend different values per model. | Left as is; listed under improvements. |
+
+**The cost-optimised choice.** Qwen3.8-27B for understanding, Nemotron Ultra for drafting, Nemotron Nano for verification, 18 passages, reranker off by default. It averages quality 0.764 at $0.0105 per answer. The rule was fixed before the final runs: take the cheapest setup that reaches 0.80; if none does, take the best, and between two setups inside the run-to-run spread take the cheaper. Nothing reached 0.80 on all 29 scenarios, the reranked setup was not measurably better and costs $0.0005 more per answer, and 12 passages lost 0.05 to 0.10 of quality to save under $0.002 per answer.
+
+The reranker stays in the code as an optional step. Setting `JINA_API_KEY` turns it on, for anyone who values the higher citation recall and lower hallucination rate over the small extra cost.
+
+Earlier model searches (NVIDIA-only, OpenAI-only, and the first mixed search) are in `reports/optimize*.csv`. They used different judges and versions of the evaluation set, so they are not comparable with the table above. The full run history is in [docs/benchmark-history.md](docs/benchmark-history.md).
+
+## What limits quality, and how to improve it
+
+1. **The draft model omits facts it has in front of it.** This is the largest remaining loss (ceiling 0.84 with perfect retrieval). Next step: a second pass that checks the draft against a list of rule types (who registers, thresholds, deadlines, penalties) and fills gaps.
+2. **Answers vary from run to run** by 0.05 to 0.10 on identical inputs. Per-model sampling settings were never tuned; the vendor guidance differs from what we use (for example 0.2 for Nemotron Nano without thinking).
+3. **Latency is about 65 s per answer.** Drafting dominates. Streaming the answer, or placing the sources first in the prompt so the draft and verify calls share a cached prefix, would help.
+4. **State lives in one process.** The response cache, rate limiter and cost meter are in memory, so a second replica would not share them.
+5. **The evaluation is small.** 29 scenarios and 5 holdout questions cannot detect effects under about 0.05. The judge was steady (0.9% of its verdicts changed when repeated) but was not checked against human labels.
+
+## Under load and when a provider fails
+
+25 different scenarios were sent at once through the real pipeline, with models served locally on Ollama.
+
+| Run | Requests | Succeeded | Rate limit respected | Token totals exact |
+|---|---|---|---|---|
+| Normal load (Qwen → Gemma fallback) | 25 at once | 25 of 25 | yes | yes |
+| Primary model times out | 25 at once | 25 of 25, served by the fallback | yes | yes |
+
+Getting there surfaced four faults, all fixed and covered by tests: the rate limiter exceeding its own limit under timeouts, fallback firing only on errors and not at the rate limit, unusable model output not triggering fallback, and the budget being overspent by provider-side token overhead. The story of each is in [docs/engineering-log.md](docs/engineering-log.md); raw rows are in `reports/eval/20261210-023109-normal-load/` and `…-024808-timeout-fallback-load/`.
+
+## Evaluation method
+
+`eval/scenarios.jsonl` holds 29 scenarios written by reading the documents, with 94 key points and 18 statements a correct answer must not make. Every gold answer was audited against the document text.
+
+| Category | Count | Example |
+|---|---|---|
+| Plan (what must be done) | 9 | A broker lets retail clients run their own strategies through its API |
+| Not allowed | 11 | One shared API key for all users |
+| Amended or replaced document | 8 | ISO-only empanelment after the corrigendum |
+| Not settled by the documents | 5 | What happens if the 3-month ISO deadline is missed |
+| Held out from tuning | 5 | Never seen by the model search |
+
+- **Accuracy** per scenario = (key points covered − forbidden statements made) ÷ key points, floored at 0. A failed answer scores 0.
+- **Hallucination rate** = share of final claims whose quote does not support them, as judged.
+- **Quality** = accuracy × (1 − hallucination rate).
+- **Citation recall** = share of gold (document, page) pairs the answer cites.
+- **Judge**: Nemotron 3.5 Super at temperature 0. It is never a candidate for answering.
+- **Holdout**: 5 scenarios are excluded from the model search and reported separately.
+
+Two known gaps against a stricter reading of the task: the judge does not check that a key point appears in the right one of the three lists, and citation recall is reported separately instead of being folded into accuracy.
 
 ## Design decisions
 
@@ -62,181 +142,7 @@ Each decision records the options considered and the reason for the choice. Deci
 | D10 | Footnotes removed by page layout (*measured*) | Regex on footnote wording ("Prior to its substitution … read as under") | The regex only knew one document's phrasing. Layout (smaller-than-body font in the lower part of the page) is document-independent. Measured: old-wording markers 42 → 0, page-furniture lines 342 → 84, source recall unchanged at 91.7%. |
 | D11 | Exact-match response cache keyed on normalized scenario + config fingerprint, with single-flight | Semantic (embedding-similarity) cache; no cache | Compliance answers must not be reused for a merely *similar* question. The fingerprint covers prompts, models, sampling, retrieval constants, index and manifest, so any change invalidates old answers. Single-flight makes 25 identical concurrent requests cost one pipeline run. Failures are never cached. |
 | D12 | Gateway: reserve-then-settle cost meter, exact 60 s sliding-window limits, retry with backoff then fall back along a per-step chain | Token bucket; check budget after each call | "Never overspend" only holds if cost is reserved *before* a call at its worst case. A token bucket admits a burst plus refill, up to twice the limit in one minute; a sliding window cannot. |
-
----
-
-## Benchmarks
-
-### Evaluation set
-
-`eval/scenarios.jsonl` holds 23 scenarios, written by reading the documents directly. Every gold page reference was checked against the extracted page text.
-
-| Category | Count | Example |
-|---|---|---|
-| Plan (what must be done) | 7 | Broker lets retail clients run their own Python strategies via API |
-| Not allowed | 10 | One shared API key for all users; matching API clients' orders internally |
-| Amended / replaced document | 6 | Call recordings for institutional clients (RA Regulations 2026 vs. 2025); ISO-only empanelment after the corrigendum; market orders (2026 NNF circular replaces 2025) |
-| Not settled by the documents | 4 | Consequence of missing the 3-month ISO deadline; copy-trading; empanelment fee |
-
-Each scenario lists the key points a correct answer must contain, the section each point belongs in, and the gold citations (document plus acceptable pages). The categories overlap, which is why the counts sum to more than 23.
-
-### Metrics and how they are measured
-
-| Metric | Definition |
-|---|---|
-| **Source recall** (retrieval) | Share of gold citations whose (document, page) appears among the passages given to the model. Decomposition queries are cached, so retrieval variants are compared on identical queries without any generation calls. |
-| **Accuracy** | Mean share of key points the answer states, as graded by an LLM judge against a fixed rubric (same meaning counts; vague or partial does not). |
-| **Hallucination rate** | Share of claims in the **final** answer whose quoted text does not support the claim, as graded by the judge. Quotes that do not exist in the source are removed before this point, so this measures what a user actually sees. |
-| **Pre-verification unsupported rate** | The same share measured on the model's draft, before code verification. The gap between this rate and the hallucination rate is what the verifier removes. |
-| **Citation recall** | Share of gold (document, page) pairs that the final answer cites. |
-| **Not-allowed / open-question detection** | Whether the answer has at least one item in the expected section, on the scenarios that require one. |
-| **Cost per answer, latency** | From the `usage` block of each response; latency is end-to-end p50 and p95. |
-
-The judge is the same model as the system under test (`qwen3:8b`), so absolute scores carry self-grading bias. Comparisons between runs remain valid because the judge is held fixed.
-
-### Results
-
-**Run 1: baseline** (2026-12-10). One model (`qwen3:8b`, Q4, Ollama on an NVIDIA A100) for every step and as judge, sampled at temperature 0.6 / top_p 0.95 with a fixed seed. Page-bounded regex chunker, 2,153 chunks, 18 sources per request.
-
-| Metric | Value |
-|---|---|
-| Source recall | 91.7% (18 of 22 scenarios at full recall) |
-| Accuracy (key points covered) | 66.5% |
-| Hallucination rate (final answer) | 27.7% (18 of 65 claims) |
-| Pre-verification unsupported rate | 44.7% (the code check dropped 20 of 85 draft claims) |
-| Citation recall | 62.5% |
-| Not-allowed detection | 90% |
-| Open-question detection | 100% |
-| Cost per answer | $0 (self-hosted; GPU time not priced in `models.yaml`) |
-| Tokens per answer | 6.8k input / 1.9k output |
-| Stale (superseded) citations | 0 |
-| Latency p50 / p95 | 20.1 s / 37.3 s |
-
-**Reading the baseline.**
-- **Generation, not retrieval, is the main source of error.** Retrieval places 92% of the gold pages in front of the model, yet only two-thirds of key points reach the answer. Of the 11 scenarios scoring below 60%, 8 had every gold page retrieved. Typical misses are the specific, decisive facts (empanelment as an algo provider, the 1 April 2026 applicability date, the penalty amounts), not whole topics.
-- **The code verifier is doing real work.** It removed 20 of 85 draft claims whose quotes do not exist in the cited source. Of the claims that survive, the judge still rates 28% as not supported by their quote. That points to a missing semantic support check inside the pipeline.
-- **Precedence holds.** No answer cites a superseded document. Decisions in the scenarios are mostly put in the right section: 90% not-allowed detection, 100% open-question detection.
-- **Caveat.** The judge is the model under test. A manual spot check of its verdicts is pending, so these absolute numbers are provisional; comparisons between runs remain valid.
-- Raw rows: `reports/eval/20261210-003557-baseline/`.
-
-**Runs 2 and 3: verifier fixes and an LLM support check.** Accuracy now subtracts forbidden statements (`must_not_include`), and quality = accuracy × (1 − hallucination rate). Five scenarios are held out from tuning.
-
-| Metric | Baseline | Run 2: verifier fixes + strict support check | Run 3: softer support prompt |
-|---|---|---|---|
-| Quality | 0.481 | **0.504** | 0.475 |
-| Accuracy | 66.5% | 54.9% | 55.0% |
-| Accuracy, holdout (5) | n/a | 80.0% | 66.7% |
-| Hallucination rate | 27.7% | **8.2%** | 13.6% |
-| Claims moved to open questions | n/a | 30 | 28 |
-| Forbidden statements made | n/a | 0 | 1 |
-| Citation recall | 62.5% | 54.5% | 60.6% |
-| Not-allowed detection | 90% | 80% | 100% |
-| Latency p50 / p95 | 20.1 / 37.3 s | 27.4 / 37.3 s | 27.6 / 34.7 s |
-
-- **Run 2** cut the hallucination rate from 28% to 8%. Unsupported claims are now moved to open questions instead of shown. Accuracy fell because the model often paraphrases inside its "quotes" (s01 lost all six steps this way, correctly), and the strict prompt also moved some correct claims.
-- **Run 3** softened the support prompt to recover those claims. Accuracy did not move (55.0%), while hallucinations rose to 13.6% and one forbidden statement got through. **Run 3 was reverted; the run 2 prompt stays.** The remaining accuracy gap is in generation (quoting verbatim, completeness), not in how strictly claims are checked.
-- **Layout footnotes, end to end** (s05, s15, s16, s22, the scenarios touching amended clauses): mean accuracy 0.58 → 0.63, no stale citations either way. Four sampled scenarios cannot separate this from noise; the decision rests on the extraction measurements in D10.
-- Raw rows: `reports/eval/20261210-012522-run2-verify-fixes/`, `…-014313-run3-support-prompt/`, `…-020111-layout-footnotes-e2e/`, `…-014955-layout-footnotes-retrieval/`.
-
-**Response cache** (`cache-bench`, real pipeline runs on `qwen3:8b`): 5 scenarios asked twice, then 25 identical requests sent at once.
-
-| | Requests | Model calls | Latency p50 |
-|---|---|---|---|
-| First ask | 5 | 15 | 24.0 s |
-| Repeat ask | 5 (5 cache hits) | 0 | < 1 ms |
-| 25 identical concurrent requests | 25 | 3 (one pipeline run, 24 coalesced) | 36.5 s wall |
-
-Raw rows: `reports/eval/20261210-021630-qwen3-8b-cache/`.
-
-### Parallel load and provider failure
-
-`load-bench` fires 25 different scenarios at once through the real pipeline and gateway, and checks the gateway's own call log: the busiest 60-second window per model against its request limit, and the cost meter's token totals against the sum of every recorded call.
-
-| Run | Chain | Result | Rate limit (busiest 60 s / limit) | Calls served by fallback | Token totals exact |
-|---|---|---|---|---|---|
-| Normal load | Qwen3.5-9B → Gemma-4-E4B | 25 / 25 | 60 / 60 | 64 (primary returned unusable JSON) | yes |
-| Primary times out (5 s client timeout on `qwen3:8b`) | qwen3:8b → Gemma-4-E4B | 25 / 25 | 30 / 30 | 72 (219 timeouts on the primary) | yes |
-
-What the first attempts showed, and what changed:
-
-1. **A model that answers with unusable output did not trigger fallback.** Qwen3.5-9B is a reasoning model; with the decompose step's 1,024-token cap it spent the whole budget thinking and returned empty content. All 25 requests failed although a working fallback was configured. Now, when a model's output is still invalid after the one repair attempt, the step moves on to the next model in its chain.
-2. **The fallback model was cold.** The hosted endpoint had scaled to zero and answered `503 no upstreams available` during its ~3-minute start, faster than the retry backoff could wait out. Retries are now configurable (`MAX_RETRIES`, `RETRY_MAX_DELAY_S`); the run was repeated with both endpoints warm. Keeping a fallback warm is an operational decision, noted for the deployment.
-3. **The request limit was broken under failure: 55 calls in 60 s against a limit of 30.** The limiter took a request slot, then queued for tokens; when timed-out calls returned their tokens, the queued calls started together. Requests and tokens are now admitted together at one instant. A replay of the same load pattern at 200× speed is a unit test: 55 on the old limiter, 30 on the new one.
-
-**Fallback on rate limit** (guide 4.3: fall back on error, rate limit *or* timeout). Until this change, a call whose model was at its own rate limit waited in line for that model; fallback only happened after failures. Now a model whose limit would make the call wait more than `RATE_LIMIT_MAX_WAIT_S` (5 s) passes it to the next model in the chain, and a request that no model can serve before `REQUEST_TIMEOUT_S` (300 s) fails at once with 429 `rate_limited`, without calling any provider. Measured with 40 parallel requests on two hosted models (Nemotron 3.5 Lightning → Nemotron 3.5 Bolt, 20 requests/min each); "before" is the same code forced to always wait:
-
-| 40 parallel requests | Before: wait for the primary | After: fall back at the limit |
-|---|---|---|
-| Succeeded | 40 / 40 | 40 / 40 |
-| Wall time | 580 s | 206 s |
-| Latency p50 / p95 | 482 s / 559 s | 128 s / 197 s |
-| Calls served by the fallback | 15 | 66 (29 diverted at the primary's limit) |
-| Busiest 60 s per model / limit | 20/20, 9/20 | 20/20, 20/20 |
-| 429s returned by the provider | 76 | 20 |
-| Token totals exact | yes | yes |
-
-The provider still returned 429s although our client never sent more than 20 requests in a minute, so its real limit for this model is below the 20 configured. The configured limit should match the provider's; the gateway's retry and fallback absorbed the difference here. Raw rows: `reports/eval/20261210-102754-rl-before-load/`, `reports/eval/20261210-103845-rl-after-load/`.
-
-Reasoning models also needed one config option: Nemotron Lightning spent its whole 1,024-token decompose budget on hidden thinking and returned empty content. Models now take an optional `extra_body` in `models.yaml`, sent as-is to the provider (here `chat_template_kwargs: {enable_thinking: false}`): decompose then took 102 tokens and 1.4 s.
-
-Latency in these runs (p50 ~3–8 minutes) is dominated by deliberately low request limits and by the forced timeouts, not by the models. Cost: both hosted endpoints are billed per GPU-second (H100 and A100-40GB); together they cost $3.39 for about 40 minutes up, including idle time and cold starts, according to the provider's billing report. Their per-token price in `models.yaml` is therefore 0, like the self-hosted model.
-
-Raw rows: `reports/eval/20261210-023109-normal-load/`, `reports/eval/20261210-024808-timeout-fallback-load/`; the failing first attempts are kept in `…-022356-normal-load/`, `…-022759-normal-load/` and `…-023508-timeout-fallback-load/`.
-
-### Larger drafting model
-
-Does a larger drafting model raise accuracy? Both runs use Nemotron 3.5 Lightning (30B, 3B active) for decompose and verify, all 29 scenarios, and Nemotron 3.5 Super as judge; only the plan model changes. Configs: `config/experiments/lightning-all-steps.yaml` and `config/experiments/ultra-draft.yaml` (they reference a `nemotron-lightning` entry; add it to `models.yaml` to re-run them).
-
-| Run | Quality | Accuracy | Holdout accuracy | Hallucination | Unsupported before verification | Citation recall | Forbidden statements | Failed | p50 / p95 latency |
-|---|---|---|---|---|---|---|---|---|---|
-| Lightning drafts | 0.61 | 62.5% | 60.0% | 2.0% | 20.7% | 69.4% | 4 | 1 (s17: no valid JSON) | 27 / 58 s |
-| Nemotron 3 Ultra (550B) drafts | **0.78** | **78.6%** | **83.3%** | **0.3%** | 7.7% | 79.3% | 2 | 1 (s13) | 116 / 200 s |
-
-The drafting model was the largest single lever measured: +16 points of accuracy, holdout included, and the share of draft claims the verifier had to reject fell from 21% to 8%. The cost is latency. These runs use a different judge and models from runs 1–3 and are not comparable with them. An earlier attempt on qwen3:8b could not finish; it exposed two harness defects, both fixed: one unreadable judge reply, or one scenario hitting the 300 s request deadline, ended the whole run. Failed scenarios are now scored 0 and listed under `failed`, and `eval --resume` continues a stopped run.
-
-Raw rows: `reports/eval/20261210-135607-nv-baseline-lightning/`, `reports/eval/20261210-215343-nv-draft-ultra/`.
-
-### Model search (`optimize`)
-
-`optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5` over the five candidates in `config/models.yaml` (the judge, Nemotron 3.5 Super, is excluded from the candidates). Candidates are sorted by blended price; the search starts with the cheapest model on every step, binary-searches the draft model upward, then upgrades decompose and verify one step at a time. Holdout scenarios are never used in the search: each candidate is screened on 6 of the 24 tuning scenarios, and only the best are run on all 24. Only a pass on all 24 counts as meeting the bar. The figures below come from an earlier search that confirmed on all 29; they are replaced when the current search finishes. Every call, judge calls included, is reserved against the search budget before it is made.
-
-| Stage | Understand | Draft | Verify | Quality | Hallucination | $ / answer | p50 / p95 |
-|---|---|---|---|---|---|---|---|
-| pilot (6) | Nemotron Nano | Nemotron Nano | Nemotron Nano | 0.50 | 9.4% | 0.0010 | 27 / 41 s |
-| pilot (6) | Nemotron Nano | gpt-oss-120b | Nemotron Nano | 0.35 | 3.7% | 0.0046 | 107 / 134 s |
-| pilot (6) | gpt-oss-120b | Nemotron Ultra | Nemotron Nano | 0.66 | 0.0% | 0.0120 | 65 / 105 s |
-| pilot (6) | Nemotron Nano | Nemotron Ultra | Nemotron Nano | 0.80 | 1.6% | 0.0110 | 46 / 89 s |
-| **full (29)** | **Nemotron Nano** | **Nemotron Ultra** | **Nemotron Nano** | **0.85** | **0.0%** | **0.0102** | **46 / 92 s** |
-
-13 combinations were tried for $1.02 of the $5 budget; the full table is `reports/optimize.csv` and the choice is `config/selected.yaml`. Drafting is about 91% of the cost of an answer, so the cheap model keeps the short structured steps. Against Nemotron Ultra on every step ($0.0124 per answer, quality 0.72, from an earlier search over a different model set with the same prices, `reports/optimize-nvidia-only.csv`), the selection costs 17% less at higher quality. That earlier search spent $4.69 and found no combination at 0.80 (best 0.77); it is kept as an example of the search reporting a miss honestly.
-
-If `config/models.yaml` is replaced by another model set, `selected.yaml` no longer matches it: the service logs a warning and uses the configured models until `optimize` is re-run.
-
-The engineering log, `docs/engineering-log.md`, records each failure along the way and how it was resolved.
-
----
-
-## Open decisions
-
-**Chunking strategy.** The current chunker splits each page separately, at every numbered line. Measured on the built index:
-
-- 22% of chunks are under 200 characters, for example `"2.4.5.1.2. TWAP 2.4.5.1.3. VWAP"`. They carry no meaning on their own, yet each one takes a source slot.
-- About 500 chunks end at a page break in the middle of a sentence, so a rule that continues onto the next page is split in two.
-- 624 chunks carry no section heading, and page furniture ("Page 24 of 38") appears as standalone chunks.
-- 48 chunks exceed the size cap, and some tables are included twice.
-
-In the baseline, every request fills all 18 source slots, and the misses on s02, s11, s18 and s21 are passages that were crowded out.
-
-The proposed replacement:
-
-- Chunk each document as a whole, with a map back to page numbers.
-- Split at clause boundaries, merge small sibling clauses, and split oversized ones at sentence boundaries.
-- Prefix each chunk with its heading path, for search only.
-- Take the cited page from where the quote actually falls.
-
-It will be kept only if source recall and accuracy improve on this benchmark.
-
----
+| D13 | Optional rerank step, on only when a key is set, with fallback to the unranked selection (*measured*) | Always-on reranker; a local CPU reranker | Search finds every needed page in the top 20 per query but drops some in the cut to 18. A hosted reranker fixed that in 1.5 s; a local one took 16.6 s per request on CPU. End-to-end quality did not improve measurably, so it is opt-in and the service never depends on it. |
 
 ## Running it
 
@@ -339,6 +245,10 @@ The first model is used for every step unless `MODEL_ID` is set. `JUDGE_MODEL_ID
 | 504 | `upstream_timeout` | The provider timed out |
 | 500 | `internal_error` | Unexpected error |
 
+**Reranker.** Set `JINA_API_KEY` to turn on the rerank step (`RERANK_MODEL`, default `jina-reranker-v3.5`). With no key, or if the call fails or times out, the service uses its unranked selection and logs it. `MAX_SOURCES` sets how many passages the draft model receives.
+
+**Provider limits.** The selected understand model (Qwen3.8-27B on Groq) has a low free-tier output limit. When it is refused, the gateway falls back to the next model in `config/selected.yaml` and the request still completes.
+
 ### Web UI
 
 A single-user interface (React + Vite, in `frontend/`) is served by the same FastAPI process at `/`. A scenario is typed into the composer, optionally with a cost cap, and the answer is shown as the three lists, with each citation expandable to its verbatim quote. Time, tokens, cost and models are shown under the answer.
@@ -360,18 +270,25 @@ SQLite was chosen over browser storage so history survives a change of browser, 
 
 ```
 config/models.yaml              model registry
+config/selected.yaml            model per step, written by optimize
 documents/                      the 16 source documents + manifest.yaml (precedence)
 eval/scenarios.jsonl            benchmark scenarios with key points and gold citations
 src/compliance_planner/
   ingestion/                    PDF/DOCX extraction, OCR fallback, struck-text removal, segmentation
   index.py                      index build/load, hybrid search
   precedence.py                 manifest loading and validation
-  pipeline.py                   decompose → retrieve → plan → verify
+  rerank.py                     optional rerank step with fallback
+  pipeline.py                   understand → retrieve → draft → verify
   verify.py                     quote matching
-  llm/                          OpenAI-compatible + Anthropic client, typed errors, cost
+  llm/                          model client, gateway, rate limiter, cost meter
+  optimize/                     budgeted model search
   evaluation.py                 benchmark harness
+  cache.py                      exact-match response cache with single-flight
   app.py, schemas.py, cli.py    API, request/response models, command line
   history.py                    SQLite store for answers saved from the web UI
 frontend/                       web UI (React + Vite + Tailwind), built to frontend/dist
+client/                         Python client library
+docs/                           engineering log, benchmark history, images
+reports/                        model-search tables and evaluation runs
 tests/                          unit and API tests (fake model, fake index)
 ```
