@@ -34,6 +34,18 @@ reports/eval/*
 !reports/eval/20261211-224651-final-rerank12-c/
 !reports/eval/20261211-224651-final-rerank18-c/
 !reports/eval/20261211-231907-final-rerank18-c-s29-rerun/
+!reports/eval/20261211-194714-final-qwen-ultra-nano-forbidden-rejudged/
+!reports/eval/20261211-220416-final-norerank-run2-forbidden-rejudged/
+!reports/eval/20261211-220416-final-norerank-run3-forbidden-rejudged/
+!reports/eval/20261211-220417-final-norerank-12sources-forbidden-rejudged/
+!reports/eval/20261211-221431-final-rerank12-b-forbidden-rejudged/
+!reports/eval/20261211-221431-final-rerank18-b-forbidden-rejudged/
+!reports/eval/20261211-224651-final-rerank12-c-forbidden-rejudged/
+!reports/eval/20261211-224651-final-rerank18-c-forbidden-rejudged/
+!reports/eval/20261211-234247-relied-on-run1/
+!reports/eval/20261211-234307-relied-on-run2/
+!reports/eval/20261212-001604-relied-on-run1-s08-rerun/
+!reports/eval/20261212-001607-relied-on-run2-s08-rerun/
 reports/eval/*/*.partial.jsonl
 # Built or downloaded at ingest / image build
 data/index/

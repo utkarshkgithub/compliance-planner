@@ -1,0 +1,65 @@
+{
+  "label": "relied-on-run2",
+  "retrieval": {
+    "source_recall_pct": 86.9,
+    "scenarios_full_recall": 21,
+    "scenarios_scored": 28,
+    "avg_sources": 18,
+    "avg_source_chars": 17791
+  },
+  "models_by_step": {
+    "decompose": [
+      "qwen3.8-27b",
+      "nemotron-nano",
+      "nemotron-ultra",
+      "gpt-oss-120b",
+      "gpt-oss-20b"
+    ],
+    "plan": [
+      "nemotron-ultra",
+      "nemotron-nano",
+      "gpt-oss-120b",
+      "qwen3.8-27b",
+      "gpt-oss-20b"
+    ],
+    "verify": [
+      "nemotron-nano",
+      "nemotron-ultra",
+      "qwen3.8-27b",
+      "gpt-oss-20b",
+      "gpt-oss-120b"
+    ]
+  },
+  "end_to_end": {
+    "scenarios": 29,
+    "failed": [],
+    "quality": 0.75,
+    "quality_unrounded": 0.7496168582375479,
+    "accuracy_pct": 77.0,
+    "accuracy_tuning_set_pct": 77.7,
+    "accuracy_holdout_pct": 73.3,
+    "key_point_coverage_pct": 78.1,
+    "forbidden_statements_made": 1,
+    "hallucination_rate_pct": 2.6,
+    "pre_verification_unsupported_pct": 5.9,
+    "claims_moved_to_open_questions": 9,
+    "label_repairs": 18,
+    "citation_recall_pct": 72.3,
+    "not_allowed_detection_pct": 100,
+    "open_question_detection_pct": 100,
+    "stale_citation_scenarios": 0,
+    "cost_per_answer_usd": 0.010465,
+    "avg_input_tokens": 9036,
+    "avg_output_tokens": 2814,
+    "latency_p50_s": 50.9,
+    "latency_p95_s": 144.2
+  },
+  "judge_model": "nemotron-super",
+  "rerank": {
+    "model": null,
+    "max_sources": 18,
+    "reranked": 0,
+    "fell_back": 0
+  },
+  "note": "s08 was re-run after its judge call returned malformed JSON (see 20261212-001607-relied-on-run2-s08-rerun); quality before the re-run was 0.738"
+}

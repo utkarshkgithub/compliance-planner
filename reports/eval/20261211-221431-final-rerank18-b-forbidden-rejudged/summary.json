@@ -1,0 +1,49 @@
+{
+  "label": "final-rerank18-b",
+  "rejudged_from": "20261211-221431-final-rerank18-b",
+  "note": "Only the forbidden-statement question was asked again, as a separate judge call; answers, key-point verdicts and support verdicts are those of the original run.",
+  "before": {
+    "quality": 0.798,
+    "accuracy_pct": 81.1,
+    "accuracy_tuning_set_pct": 83.5,
+    "accuracy_holdout_pct": 70.0,
+    "forbidden_statements_made": 4
+  },
+  "end_to_end": {
+    "scenarios": 29,
+    "failed": [],
+    "quality": 0.826,
+    "quality_unrounded": 0.8258914911145109,
+    "accuracy_pct": 84.0,
+    "accuracy_tuning_set_pct": 83.5,
+    "accuracy_holdout_pct": 86.7,
+    "key_point_coverage_pct": 86.3,
+    "forbidden_statements_made": 2,
+    "hallucination_rate_pct": 1.7,
+    "pre_verification_unsupported_pct": 7.1,
+    "claims_moved_to_open_questions": 9,
+    "label_repairs": 21,
+    "citation_recall_pct": 83.9,
+    "not_allowed_detection_pct": 100,
+    "open_question_detection_pct": 100,
+    "stale_citation_scenarios": 0,
+    "cost_per_answer_usd": 0.01137,
+    "avg_input_tokens": 8899,
+    "avg_output_tokens": 2829,
+    "latency_p50_s": 60.3,
+    "latency_p95_s": 188.1
+  },
+  "retrieval": {
+    "source_recall_pct": 93.8,
+    "scenarios_full_recall": 24,
+    "scenarios_scored": 28,
+    "avg_sources": 18,
+    "avg_source_chars": 15436
+  },
+  "rerank": {
+    "model": "jina-reranker-v3.5",
+    "max_sources": 18,
+    "reranked": 29,
+    "fell_back": 0
+  }
+}
