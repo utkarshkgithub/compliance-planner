@@ -1,6 +1,6 @@
 """Public API shapes (assignment §4.4) and the internal shape the model must return."""
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 
 class PlanRequest(BaseModel):
@@ -26,12 +26,15 @@ class PlanStep(BaseModel):
     step: str
     why: str
     citations: list[Citation]
+    # Who must act, as the draft stated it; used by the support check, never part of the answer.
+    _applies_to: str = PrivateAttr(default="")
 
 
 class NotAllowed(BaseModel):
     what: str
     alternative: str
     citations: list[Citation]
+    _applies_to: str = PrivateAttr(default="")
 
 
 class OpenQuestion(BaseModel):
@@ -86,12 +89,14 @@ class DraftCitation(BaseModel):
 class DraftStep(BaseModel):
     step: str
     why: str
+    applies_to: str = ""  # who must act, and under what condition
     citations: list[DraftCitation] = []
 
 
 class DraftNotAllowed(BaseModel):
     what: str
     alternative: str
+    applies_to: str = ""
     citations: list[DraftCitation] = []
 
 

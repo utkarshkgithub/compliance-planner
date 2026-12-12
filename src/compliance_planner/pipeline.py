@@ -93,7 +93,11 @@ give them; where systems must be hosted; which party is principal and which is a
 exemptions with their stated reason.
 Apply each rule only to the actor and the section it is written for. A rule written for one kind \
 of entity (for example a client writing its own algo) does not carry over to another (for example \
-the users of a provider's product), even when the wording looks general.
+the users of a provider's product), even when the wording looks general. When two sources seem to \
+differ on who must do something, they usually cover different parties: a narrower statement (an \
+FAQ, a later circular, a more specific category) governs its own scope. For every plan step and \
+not_allowed item, state in applies_to the party in this scenario who must act and the condition \
+under which the rule binds them.
 5. not_allowed: anything in the scenario the rules forbid, with the penalties or caps the sources \
 state and the nearest allowed alternative the sources support.
 6. open_questions: only points the scenario asks about or depends on that the sources leave \
@@ -105,21 +109,29 @@ the plan. In why_unclear, say what the sources state and what they leave out. Re
 everything is settled.
 
 Return only JSON with this shape:
-{"plan": [{"step": "...", "why": "...", "citations": [{"source": "S1", "quote": "..."}]}],
- "not_allowed": [{"what": "...", "alternative": "...", "citations": [{"source": "S2", "quote": "..."}]}],
+{"plan": [{"step": "...", "why": "...", "applies_to": "...", "citations": [{"source": "S1", "quote": "..."}]}],
+ "not_allowed": [{"what": "...", "alternative": "...", "applies_to": "...", "citations": [{"source": "S2", "quote": "..."}]}],
  "open_questions": [{"question": "...", "why_unclear": "..."}]}"""
 
 
 SUPPORT_SYSTEM = """You check a compliance answer against its sources. For each numbered claim you \
-get the claim and the exact text quoted from the cited document (with document, page, and optional \
-section heading). Decide whether the quoted text supports the claim: it must state it or directly \
-imply it for the same actor and section. A claim that contrasts the rule with what the scenario \
-proposes is supported when the rule itself comes from the quote.
-Reject (supported=false) when the quote is on a different topic, applies a rule to a different \
-actor or section than it is written for, relies on a superseded document, infers a fee, \
-prohibition, permission or consequence from silence, or adds numbers, dates or time limits the \
-quote does not state.
-Return only JSON: {"results": [{"id": 1, "supported": true}, ...]}"""
+get the claim, the party it says must act (APPLIES TO), the exact text quoted from the cited \
+documents (with document, page and section), and sometimes OTHER PASSAGES on the same subject.
+
+For each claim decide:
+1. Who does the quoted text bind, and under what condition? Use the section heading and wording.
+2. Does the claim assign that duty, permission or prohibition to the same party under the same \
+condition? If another passage narrows or clarifies the quoted rule (an FAQ, a later circular, a \
+more specific category), the narrower statement governs its own scope.
+3. Does the quote otherwise state or directly imply the claim?
+
+supported=true when all three hold. Otherwise supported=false. When the only problem is the party \
+or condition, and the quoted texts do bind a different party in this situation, give revised_claim: \
+the claim restated for the party the texts bind, using only what the quotes state. Never revise a \
+claim on a mere suspicion of conflict; never add facts. Also reject a claim that relies on a \
+superseded document, infers a fee, prohibition, permission or consequence from silence, or adds \
+numbers, dates or time limits the quote does not state.
+Return only JSON: {"results": [{"id": 1, "supported": true}, {"id": 2, "supported": false, "revised_claim": "..."}]}"""
 
 RESOLVE_SYSTEM = """You check open questions from a compliance answer against passages of Indian \
 SEBI and NSE regulatory documents (showing document, page, and section heading). Each numbered \
@@ -136,6 +148,31 @@ quote of one sentence or less copied word for word from that passage body, and a
 stating only what that quote supports.
 Return only JSON: {"results": [{"id": 1, "settled": true, "subject": "...", "source": "P2", "quote": "...", \
 "answer": "..."}, {"id": 2, "settled": false}]}"""
+
+RELATED_PASSAGES = 2  # other passages shown to the support check per claim
+RELATED_CHARS = 300
+
+
+def _related_passages(claim: str, cited: Sequence[Chunk], sources: Sequence[Chunk]) -> list[str]:
+    """Other retrieved passages that share a two-word phrase with the claim, so the checker can see
+    a narrower or clarifying statement on the same subject (e.g. an FAQ limiting who must do it)."""
+    words = [w for w in re.findall(r"[a-z0-9]+", claim.lower()) if w not in _SUBJECT_STOPWORDS]
+    phrases = {f"{a} {b}" for a, b in zip(words, words[1:])}
+    cited_ids = {c.id for c in cited}
+    scored: list[tuple[int, str]] = []
+    for c in sources:
+        if c.id in cited_ids:
+            continue
+        flat = " ".join(re.findall(r"[a-z0-9]+", c.text.lower()))
+        hits = [p for p in phrases if p in flat]
+        if not hits:
+            continue
+        first = min(flat.index(p) for p in hits)
+        start = max(0, first - RELATED_CHARS // 2)
+        scored.append((len(hits), f"({c.doc}, p.{c.page}) ...{flat[start:start + RELATED_CHARS]}..."))
+    scored.sort(key=lambda x: -x[0])
+    return [s for _, s in scored[:RELATED_PASSAGES]]
+
 
 _SUBJECT_STOPWORDS = frozenset(
     "the a an of for to in on by with and or is are be does do can what which who whether any this that "
@@ -174,6 +211,7 @@ NO_SUPPORTED_PLAN = OpenQuestion(
 class _Verdict(BaseModel):
     id: int
     supported: bool
+    revised_claim: str = ""
 
 
 class _Verdicts(BaseModel):
@@ -419,14 +457,18 @@ class Planner:
         for s in draft.plan:
             cits = resolve(s.citations)
             if cits:
-                plan.append(PlanStep(step=s.step, why=s.why, citations=cits))
+                item = PlanStep(step=s.step, why=s.why, citations=cits)
+                item._applies_to = s.applies_to.strip()
+                plan.append(item)
             else:
                 dropped.append({"kind": "plan_step", "step": s.step})
         not_allowed = []
         for n in draft.not_allowed:
             cits = resolve(n.citations)
             if cits:
-                not_allowed.append(NotAllowed(what=n.what, alternative=n.alternative, citations=cits))
+                item_na = NotAllowed(what=n.what, alternative=n.alternative, citations=cits)
+                item_na._applies_to = n.applies_to.strip()
+                not_allowed.append(item_na)
             else:
                 dropped.append({"kind": "not_allowed", "what": n.what})
         response = PlanResponse(plan=plan, not_allowed=not_allowed, open_questions=draft.open_questions, usage=Usage())
@@ -472,20 +514,30 @@ class Planner:
         keep_on_error: bool = True,
     ) -> tuple[list[PlanStep], list[NotAllowed], list[PlanStep | NotAllowed]]:
         """Run `SUPPORT_SYSTEM` over `(plan, not_allowed)` and split into `(kept_plan, kept_na, rejected)`."""
-        claims = [(p.step, p.citations) for p in plan] + [
-            (f"Not allowed: {n.what}", n.citations) for n in not_allowed
+        claims = [(p.step, p.citations, p._applies_to) for p in plan] + [
+            (f"Not allowed: {n.what}", n.citations, n._applies_to) for n in not_allowed
         ]
         if not claims:
             return list(plan), list(not_allowed), []
 
         claim_lines: list[str] = []
-        for i, (claim, cits) in enumerate(claims, start=1):
+        for i, (claim, cits, applies_to) in enumerate(claims, start=1):
             c_refs: list[str] = []
+            cited: list[Chunk] = []
             for c in cits:
                 ch = self._chunk_for_citation(c, sources)
+                if ch is not None:
+                    cited.append(ch)
                 sec = f", section: {ch.heading}" if ch is not None and ch.heading else ""
                 c_refs.append(f'"{c.quote}" ({c.document}, p.{c.page}{sec})')
-            claim_lines.append(f"{i}. CLAIM: {claim}\n   QUOTED: " + " | ".join(c_refs))
+            line = f"{i}. CLAIM: {claim}"
+            if applies_to:
+                line += f"\n   APPLIES TO: {applies_to}"
+            line += "\n   QUOTED: " + " | ".join(c_refs)
+            others = _related_passages(claim, cited, sources)
+            if others:
+                line += "\n   OTHER PASSAGES: " + " | ".join(others)
+            claim_lines.append(line)
         text = "\n\n".join(claim_lines)
 
         try:
@@ -496,10 +548,16 @@ class Planner:
                 return list(plan), list(not_allowed), []
             return [], [], [*plan, *not_allowed]
         unsupported = {v.id for v in verdicts.results if not v.supported}
+        revised = {v.id: v.revised_claim.strip() for v in verdicts.results if not v.supported and v.revised_claim.strip()}
 
         rejected: list[PlanStep | NotAllowed] = []
         kept_plan: list[PlanStep] = []
         for i, p in enumerate(plan, start=1):
+            if i in revised:
+                # Right rule, wrong party: keep the step, restated for the party the quotes bind.
+                dropped.append({"kind": "claim_rewritten", "claim": p.step, "to": revised[i]})
+                kept_plan.append(PlanStep(step=revised[i], why=p.why, citations=p.citations))
+                continue
             (rejected if i in unsupported else kept_plan).append(p)
         kept_na: list[NotAllowed] = []
         for j, n in enumerate(not_allowed, start=len(plan) + 1):
