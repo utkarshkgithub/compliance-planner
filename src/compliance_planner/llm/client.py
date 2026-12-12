@@ -53,6 +53,9 @@ class LLMResponse:
     latency_ms: int
 
 
+_TRAILING_COMMA_RE = re.compile(r",(\s*[}\]])")
+
+
 def extract_json_object(raw_text: str) -> dict | list:
     cleaned = _THINK_RE.sub("", raw_text).strip()
     fence = _FENCE_RE.search(cleaned)
@@ -61,9 +64,15 @@ def extract_json_object(raw_text: str) -> dict | list:
         return json.loads(candidate)
     except json.JSONDecodeError:
         start, end = candidate.find("{"), candidate.rfind("}")
-        if start != -1 and end > start:
-            return json.loads(candidate[start : end + 1])
-        raise
+        if start == -1 or end <= start:
+            raise
+        body = candidate[start : end + 1]
+        try:
+            return json.loads(body)
+        except json.JSONDecodeError:
+            # A trailing comma before a closing bracket is the most common slip in long answers;
+            # removing it is cheaper than asking the model to write the whole answer again.
+            return json.loads(_TRAILING_COMMA_RE.sub(r"\1", body))
 
 
 def _is_quota_refusal(resp: httpx.Response) -> bool:

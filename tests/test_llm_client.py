@@ -258,3 +258,10 @@ def test_rate_limit_429_that_links_a_billing_page_is_still_a_rate_limit() -> Non
     with pytest.raises(LLMRequestError) as info:
         _run(lambda _r: httpx.Response(429, text=quota, headers={"content-type": "application/json"}), _cfg("openai"))
     assert not isinstance(info.value, LLMRateLimited)
+
+
+def test_trailing_comma_in_model_json_is_repaired() -> None:
+    from compliance_planner.llm.client import extract_json_object
+
+    raw = '{"plan": [{"step": "a", "citations": [{"source": "S1", "quote": "x, y"},]},], "open_questions": []}'
+    assert extract_json_object(raw)["plan"][0]["citations"][0]["quote"] == "x, y"
