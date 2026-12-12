@@ -125,13 +125,25 @@ condition? If another passage narrows or clarifies the quoted rule (an FAQ, a la
 more specific category), the narrower statement governs its own scope.
 3. Does the quote otherwise state or directly imply the claim?
 
-supported=true when all three hold. Otherwise supported=false. When the only problem is the party \
-or condition, and the quoted texts do bind a different party in this situation, give revised_claim: \
-the claim restated for the party the texts bind, using only what the quotes state. Never revise a \
-claim on a mere suspicion of conflict; never add facts. Also reject a claim that relies on a \
-superseded document, infers a fee, prohibition, permission or consequence from silence, or adds \
-numbers, dates or time limits the quote does not state.
-Return only JSON: {"results": [{"id": 1, "supported": true}, {"id": 2, "supported": false, "revised_claim": "..."}]}"""
+supported=true when all three hold. Otherwise supported=false, with a short reason: "wrong party \
+or condition", "not stated", "superseded" or "inferred from silence". Never reject a claim on a \
+mere suspicion of conflict: reject for the wrong party only when the quoted texts bind a different \
+party in this situation. Also reject a claim that relies on a superseded document, infers a fee, \
+prohibition, permission or consequence from silence, or adds numbers, dates or time limits the \
+quote does not state.
+Return only JSON: {"results": [{"id": 1, "supported": true}, {"id": 2, "supported": false, "reason": "..."}]}"""
+
+# Settled open questions keep the plain check: their answers carry no stated party.
+SETTLED_SUPPORT_SYSTEM = """You check a compliance answer against its sources. For each numbered claim you \
+get the claim and the exact text quoted from the cited document (with document, page, and optional \
+section heading). Decide whether the quoted text supports the claim: it must state it or directly \
+imply it for the same actor and section. A claim that contrasts the rule with what the scenario \
+proposes is supported when the rule itself comes from the quote.
+Reject (supported=false) when the quote is on a different topic, applies a rule to a different \
+actor or section than it is written for, relies on a superseded document, infers a fee, \
+prohibition, permission or consequence from silence, or adds numbers, dates or time limits the \
+quote does not state.
+Return only JSON: {"results": [{"id": 1, "supported": true}, ...]}"""
 
 RESOLVE_SYSTEM = """You check open questions from a compliance answer against passages of Indian \
 SEBI and NSE regulatory documents (showing document, page, and section heading). Each numbered \
@@ -211,7 +223,7 @@ NO_SUPPORTED_PLAN = OpenQuestion(
 class _Verdict(BaseModel):
     id: int
     supported: bool
-    revised_claim: str = ""
+    reason: str = ""
 
 
 class _Verdicts(BaseModel):
@@ -512,6 +524,7 @@ class Planner:
         scenario: str = "",
         sources: Sequence[Chunk] = (),
         keep_on_error: bool = True,
+        scoped: bool = True,
     ) -> tuple[list[PlanStep], list[NotAllowed], list[PlanStep | NotAllowed]]:
         """Run `SUPPORT_SYSTEM` over `(plan, not_allowed)` and split into `(kept_plan, kept_na, rejected)`."""
         claims = [(p.step, p.citations, p._applies_to) for p in plan] + [
@@ -531,33 +544,31 @@ class Planner:
                 sec = f", section: {ch.heading}" if ch is not None and ch.heading else ""
                 c_refs.append(f'"{c.quote}" ({c.document}, p.{c.page}{sec})')
             line = f"{i}. CLAIM: {claim}"
-            if applies_to:
+            if scoped and applies_to:
                 line += f"\n   APPLIES TO: {applies_to}"
             line += "\n   QUOTED: " + " | ".join(c_refs)
-            others = _related_passages(claim, cited, sources)
+            others = _related_passages(claim, cited, sources) if scoped else []
             if others:
                 line += "\n   OTHER PASSAGES: " + " | ".join(others)
             claim_lines.append(line)
         text = "\n\n".join(claim_lines)
 
         try:
-            verdicts = await self._call_json("verify", SUPPORT_SYSTEM, text, _Verdicts, ledger, 2048)
+            system = SUPPORT_SYSTEM if scoped else SETTLED_SUPPORT_SYSTEM
+            verdicts = await self._call_json("verify", system, text, _Verdicts, ledger, 2048)
         except (ModelOutputError, BudgetExceeded, LLMError) as exc:
             dropped.append({"kind": "support_check_failed", "reason": type(exc).__name__})
             if keep_on_error:
                 return list(plan), list(not_allowed), []
             return [], [], [*plan, *not_allowed]
         unsupported = {v.id for v in verdicts.results if not v.supported}
-        revised = {v.id: v.revised_claim.strip() for v in verdicts.results if not v.supported and v.revised_claim.strip()}
+        for v in verdicts.results:
+            if not v.supported and v.reason.strip() and 1 <= v.id <= len(claims):
+                dropped.append({"kind": "claim_rejected_reason", "claim": claims[v.id - 1][0], "reason": v.reason.strip()})
 
         rejected: list[PlanStep | NotAllowed] = []
         kept_plan: list[PlanStep] = []
         for i, p in enumerate(plan, start=1):
-            if i in revised:
-                # Right rule, wrong party: keep the step, restated for the party the quotes bind.
-                dropped.append({"kind": "claim_rewritten", "claim": p.step, "to": revised[i]})
-                kept_plan.append(PlanStep(step=revised[i], why=p.why, citations=p.citations))
-                continue
             (rejected if i in unsupported else kept_plan).append(p)
         kept_na: list[NotAllowed] = []
         for j, n in enumerate(not_allowed, start=len(plan) + 1):
@@ -660,7 +671,8 @@ class Planner:
             # Verify settled answers truly follow from the cited quote & section (never guess from silence).
             settled_steps = [step for step, _ in settled_pairs]
             kept_steps, _, _ = await self._judge_support(
-                settled_steps, [], dropped, ledger, sources=[c for _, c in labelled.values()], keep_on_error=False
+                settled_steps, [], dropped, ledger, sources=[c for _, c in labelled.values()], keep_on_error=False,
+                scoped=False,
             )
             kept_ids = {id(s) for s in kept_steps}
             for step, item in settled_pairs:

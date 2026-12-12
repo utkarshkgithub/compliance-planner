@@ -350,7 +350,7 @@ def test_answer_cut_off_at_the_length_limit_is_retried_with_a_request_to_shorten
     assert "cut off at the length limit" in llm.prompts[2]
 
 
-def test_support_check_sees_the_party_and_related_passages_and_rewrites_a_wrong_party_claim() -> None:
+def test_support_check_sees_the_party_and_related_passages_and_removes_a_wrong_party_claim() -> None:
     rule = Chunk("03:p2:c0", CRITERIA, 2, "A", "Clients must provide the broker with a static IP address mapped to their API key.")
     faq = Chunk("09:p3:c0", CRITERIA, 3, "FAQ", "Client static IP is required only in case of tech-savvy investors using the API.")
 
@@ -362,7 +362,7 @@ def test_support_check_sees_the_party_and_related_passages_and_rewrites_a_wrong_
         "plan": [{"step": "Each app user must provide a static IP", "why": "w", "applies_to": "end users of the vendor app",
                   "citations": [{"source": "S1", "quote": "Clients must provide the broker with a static IP address"}]}],
         "not_allowed": [], "open_questions": []})
-    verdict = '{"results": [{"id": 1, "supported": false, "revised_claim": "The static IP is required only from tech-savvy investors using the API"}]}'
+    verdict = '{"results": [{"id": 1, "supported": false, "reason": "wrong party or condition", "revised_claim": "ignored"}]}'
     llm = FakeLLM(['{"queries": ["q"]}', draft, verdict])
     planner = Planner(TwoChunkIndex(), MANIFEST, _gateway(llm))  # type: ignore[arg-type]
     result = asyncio.run(planner.run("A fintech app places orders for its users through a broker.", 1.0))
@@ -370,8 +370,7 @@ def test_support_check_sees_the_party_and_related_passages_and_rewrites_a_wrong_
     support_prompt = llm.prompts[2]
     assert "APPLIES TO: end users of the vendor app" in support_prompt
     assert "OTHER PASSAGES:" in support_prompt and "only in case of tech savvy investors" in support_prompt
-    (step,) = result.response.plan
-    assert step.step.startswith("The static IP is required only from tech-savvy")
-    assert step.citations[0].quote.startswith("Clients must provide")
-    assert any(d["kind"] == "claim_rewritten" for d in result.dropped)
+    assert result.response.plan == []  # removed, never rewritten
+    assert {"kind": "claim_rejected_reason", "claim": "Each app user must provide a static IP",
+            "reason": "wrong party or condition"} in result.dropped
     assert "applies_to" not in result.response.model_dump_json()
