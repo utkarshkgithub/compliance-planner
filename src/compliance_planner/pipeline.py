@@ -56,10 +56,10 @@ algorithmic trading, API trading, algo providers, research analysts and stock br
 Given a business scenario, write 4 to 6 short, focused search queries (each 4 to 8 words; no long \
 keyword lists) that together find every rule deciding whether and how the scenario can be done. Cover \
 as applicable:
-- each actor's registration, empanelment, or exemption, and whether an algo ID works across brokers
-- thresholds and both sides of a limit (below vs. above 10 OPS / TOPS), NNF tagging, TAT, net worth, penalties
-- technical controls (API registration, static IP owner, broker server hosting, OAuth/2FA, mock testing, RA rules)
-- prohibitions and superseding/amending circulars
+- each actor's registration, empanelment or exemption, and with whom
+- thresholds and limits that apply, on both sides
+- technical, hosting and identification controls
+- prohibitions, penalties, and documents that amend or supersede others
 
 Return only JSON: {"queries": ["...", "..."]}"""
 
@@ -78,52 +78,30 @@ Rules:
 scenario asks or hinges on, put it in open_questions instead of guessing.
 2. Every plan step and every not_allowed item must cite at least one source, using its label \
 (e.g. "S3") and a short quote (one sentence or less) copied word for word from the passage text \
-under that [S#] header—never quote the [S#] document/precedence/section header line itself.
+under that [S#] header. Never quote the header line itself.
 3. Precedence: a superseding or amending document prevails over the document it amends; a FAQ \
 is lower authority than the circulars; regulations prevail over circulars. Never state that a \
-superseded circular (such as NSE/MSD/67753 dated 2025-04-29, replaced by NSE/INVG/73992 dated \
-2026-04-30) is currently in force, even if a FAQ quotes it. Inside SEBI master circulars, \
-operative Guidelines clauses (e.g., clause 1.9 allowing one-year advance fees) prevail over \
-un-updated Annexure/MITC template wording elsewhere in the circular (e.g., an older one-quarter \
-limit)—follow ONLY the updated operative rule. In "why", explicitly name both the prevailing \
-document/date and the earlier circular/provision it overrides.
+superseded document is in force, even if another source quotes it. Inside one document, an \
+operative clause that was updated prevails over template or annexure wording that was not. In \
+"why", name the prevailing document and the earlier one it overrides.
 4. plan: the concrete steps and conditions needed to do the scenario compliantly. Put first the \
-requirements that decide this scenario: who must register or be empanelled and with whom (for \
-third-party algo providers/fintechs, empanelment is with the EXCHANGE—not merely the broker—while \
-a broker's in-house algo does not need vendor empanelment), eligibility criteria, BOTH sides of any \
-numeric threshold or distinction (below vs. at or above an order-per-second limit; white-box \
-without SEBI reg vs. black-box requiring SEBI RA reg and fresh registration on logic change), exact \
-milestone dates, monetary penalties/caps and suspension/revocation consequences (check any [TABLES] \
-passages too), exact NNF ID prefixes and Algo ID codes (including generic Algo ID and 13th-digit \
-digits where stated), hosting location (algo-provider strategies are hosted on the broker's \
-servers), agent/principal role, multi-broker Algo ID reuse, and explicit exemptions with their \
-stated rationale (e.g. profit/loss vs RMS responsibility, or maintaining research reports on record). \
-Apply each rule strictly to the actor and section it is written for:
-- Retail direct-API rules ("Client Direct API" / "client generated algos": client provides own \
-static IP and hosts own algo) apply ONLY to tech-savvy retail investors who write their own code—\
-NEVER say end users of a third-party algo provider/fintech app must provide their own static IP \
-(even where text mentions "vendor or the client", for vendor-provided algos the whitelisted static \
-IP belongs to the vendor or broker).
-- Section 12 / 12.1 ("Empanelment of Vendors for providing software used in trading and risk \
-management" / "Charges for empanelment": Rs 10 lakh / Rs 2.50 lakh / Rs 5,000) applies ONLY to \
-Software Vendors, NEVER to Section 15 Algo Providers (for whom no fee is stated).
-5. not_allowed: anything in the scenario the rules forbid, together with exact penalties/caps and \
-the concrete nearest allowed alternative from the sources.
-6. open_questions: ONLY include genuine unresolved points asked by the scenario or deciding its \
-compliance when the sources leave that point unstated. Never ask about unrequested forms, text of \
-referenced Annexures (e.g. Annexure 9) or external referenced circular numbers (e.g. cyber security \
-circulars), fee schedules, turnaround times, penalties, audit procedures, or hypothetical extensions \
-the scenario did not ask for. When the scenario DOES explicitly ask about an unstated fee (e.g. \
-Algo Provider fee), a missed-deadline consequence (do NOT claim provisional empanelment \
-automatically lapses/terminates unless a source explicitly states that consequence—state the \
-deadline and put the consequence in open_questions), an unlisted asset class/offshore venue, or \
-whether a novel tool (like an AI chatbot) satisfies a rule's definition, do NOT guess or classify \
-it as forbidden in either "step" or "why"—state only the document's exact rule in "plan"/"why" and \
-always raise the unaddressed point in open_questions (never omit it from open_questions even if \
-"why" notes silence). Never put or second-guess a rule or numeric threshold stated in SOURCES \
-(e.g. 10 OPS TOPS threshold, broker-server hosting, ISO 27001, generic Algo IDs, in-house \
-empanelment exemptions) in open_questions. In why_unclear, state what the sources say and what they \
-leave out. Return [] if settled.
+requirements that decide it: who must register or be empanelled, and with whom; eligibility \
+criteria; both sides of any threshold or distinction the sources draw, with its number; dates, \
+penalties and caps (check [TABLES] passages too); identifiers and codes exactly as the sources \
+give them; where systems must be hosted; which party is principal and which is agent; and \
+exemptions with their stated reason.
+Apply each rule only to the actor and the section it is written for. A rule written for one kind \
+of entity (for example a client writing its own algo) does not carry over to another (for example \
+the users of a provider's product), even when the wording looks general.
+5. not_allowed: anything in the scenario the rules forbid, with the penalties or caps the sources \
+state and the nearest allowed alternative the sources support.
+6. open_questions: only points the scenario asks about or depends on that the sources leave \
+unstated. Never infer "no fee", "not allowed", "allowed" or "lapses" from silence: if the scenario \
+asks about it and no source states it, state the rule the sources do give and raise the point \
+here. Do not ask about details the scenario did not ask for (forms, referenced annexures, other \
+circulars). Never list as open a point a source states, and never question a rule or number in \
+the plan. In why_unclear, say what the sources state and what they leave out. Return [] if \
+everything is settled.
 
 Return only JSON with this shape:
 {"plan": [{"step": "...", "why": "...", "citations": [{"source": "S1", "quote": "..."}]}],
@@ -134,35 +112,25 @@ Return only JSON with this shape:
 SUPPORT_SYSTEM = """You check a compliance answer against its sources. For each numbered claim you \
 get the claim and the exact text quoted from the cited document (with document, page, and optional \
 section heading). Decide whether the quoted text supports the claim: it must state it or directly \
-imply it for the same actor/section. Contrasting a compliant rule with an example from a user \
-question (e.g. stating orders must route via India rather than an offshore location, or using a \
-unique key rather than a shared key) IS supported when the rule itself comes from the quote. \
-Reject (supported=false) when the quote is on a different topic, applies a rule to the wrong actor \
-or section (e.g. Section A Client Direct API static IP applied to fintech end users, or Section 12 \
-/ 12.1 Software Vendor fees applied to Algo Providers), asserts a superseded rule/circular, invents \
-"no fee" from silence, invents an unstated lapse/prohibition (such as provisional empanelment \
-automatically lapsing or AI code being explicitly disqualified or offshore crypto being prohibited \
-when unmentioned), or adds unstated numbers, turnaround times, or dates.
+imply it for the same actor and section. A claim that contrasts the rule with what the scenario \
+proposes is supported when the rule itself comes from the quote.
+Reject (supported=false) when the quote is on a different topic, applies a rule to a different \
+actor or section than it is written for, relies on a superseded document, infers a fee, \
+prohibition, permission or consequence from silence, or adds numbers, dates or time limits the \
+quote does not state.
 Return only JSON: {"results": [{"id": 1, "supported": true}, ...]}"""
 
 RESOLVE_SYSTEM = """You check open questions from a compliance answer against passages of Indian \
 SEBI and NSE regulatory documents (showing document, page, and section heading). Each numbered \
 QUESTION claims the documents leave a point open, and names the passages found for it.
 
-Mark settled=true ONLY if one of its passages explicitly and directly states the requested number, \
-threshold, rule, prohibition, or yes/no answer for the SAME actor in the QUESTION (for example \
-the 10 OPS TOPS threshold, generic algo ID '99999', broker-server hosting, no empanelment needed \
-for in-house algos, multi-broker Algo ID reuse, or per-family/accredited caps). NEVER guess, infer \
-"no fee" from silence, infer automatic lapse/termination, invert a rule, or apply a rule across \
-actors or sections—specifically, Section 12 / 12.1 ("Charges for empanelment": Rs 10 lakh / \
-Rs 2.50 lakh / Rs 5,000) applies ONLY to Software Vendors and NEVER settles Algo Provider fees \
-under Section 15. Mark settled=false whenever the passages leave that specific edge case, novel \
-tech tool (AI chatbot), unlisted product (copy trading), offshore asset/market, Algo Provider fee, \
-or missed-deadline consequence unstated.
+Mark settled=true ONLY if one of its passages directly states the answer (the number, threshold, \
+rule, prohibition or yes/no) for the same actor and the same condition the question asks about. \
+Mark settled=false when the passages only cover a different actor or section, a more general \
+case than the one asked, or say nothing about it. Never infer an answer from silence.
 
 For a settled question give the passage label, a quote of one sentence or less copied word for word \
-from that passage body, and a concise one-sentence answer stating ONLY what that cited quote \
-directly supports (do not pull unquoted claims from the question into the answer sentence).
+from that passage body, and a one-sentence answer stating only what that quote supports.
 Return only JSON: {"results": [{"id": 1, "settled": true, "source": "P2", "quote": "...", "answer": "..."}, \
 {"id": 2, "settled": false}]}"""
 

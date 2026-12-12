@@ -152,3 +152,37 @@ def test_eval_summary_refuses_runs_that_are_not_comparable(tmp_path) -> None:
     assert "Quality | 0.8" in eval_summary.render(report, min_missed=1)
     with pytest.raises(eval_summary.NotComparable, match="scenarios_sha256"):
         eval_summary.summarize_runs([a, c])
+
+
+def test_prompts_do_not_contain_eval_answers() -> None:
+    """The model prompts must not carry facts from the eval set (numbers, codes or phrasing of answers)."""
+    import json
+    import re
+
+    from compliance_planner import pipeline
+
+    gold: list[str] = []
+    for line in pathlib.Path("eval/scenarios.jsonl").read_text().splitlines():
+        s = json.loads(line)
+        for k in s["key_points"]:
+            gold.append(k["point"])
+            gold.extend(e["phrase"] for e in k.get("evidence", []))
+        gold.extend(s.get("forbidden_statements", []))
+
+    def words(text: str) -> list[str]:
+        return re.findall(r"[a-z0-9]+", text.lower())
+
+    def grams(text: str, n: int = 5) -> set[tuple[str, ...]]:
+        w = words(text)
+        return {tuple(w[i : i + n]) for i in range(len(w) - n + 1)}
+
+    gold_grams = set().union(*(grams(g) for g in gold))
+    # Numbers with two or more digits (thresholds, fees, dates, circular ids, codes) from the answers.
+    gold_numbers = {n for g in gold for n in re.findall(r"\d[\d,.]*\d", g)}
+    prompts = {name: value for name, value in vars(pipeline).items() if name.endswith("_SYSTEM") and isinstance(value, str)}
+    assert prompts, "no prompts found"
+    for name, text in prompts.items():
+        shared = grams(text) & gold_grams
+        assert not shared, f"{name} shares answer wording with the eval set: {sorted(shared)[:5]}"
+        numbers = set(re.findall(r"\d[\d,.]*\d", text)) & gold_numbers
+        assert not numbers, f"{name} contains numbers from the eval answers: {sorted(numbers)}"

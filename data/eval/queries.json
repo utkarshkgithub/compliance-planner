@@ -1,375 +1,377 @@
 {
   "s01": {
     "scenario": "A stockbroker wants to let its retail clients run their own Python strategies through its trading API. What must it do?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A stockbroker wants to let its retail clients run their own Python strategies through its trading API. What must it do?",
-      "Retail client API trading standards",
-      "Algo provider empanelment requirements",
-      "Static IP address retail investors",
+      "API access standards retail clients",
+      "Broker responsibilities algo trading API",
+      "Client generated registered algos",
+      "Static IP tech-savvy retail investors",
       "Algo ID tagging requirements",
-      "API access standards clients",
-      "Retail algo operational modalities"
+      "Threshold orders per second limits"
     ]
   },
   "s02": {
     "scenario": "A research analyst wants to sell a strategy whose logic is hidden from subscribers and that places orders for them automatically, through several brokers. How can this be done compliantly?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A research analyst wants to sell a strategy whose logic is hidden from subscribers and that places orders for them automatically, through several brokers. How can this be done compliantly?",
-      "research analyst algo provider empanelment",
-      "hidden strategy logic algo registration",
-      "algo ID tagging across brokers",
-      "API access standards retail investors",
-      "algo provider net worth criteria",
-      "research analyst trading software restrictions"
+      "Research analyst algo provider empanelment",
+      "Algo provider registration stock brokers",
+      "Hidden logic algo strategy registration",
+      "API trading retail investor limits",
+      "Algo provider risk management testing",
+      "Research analyst regulations algo trading"
     ]
   },
   "s03": {
     "scenario": "A fintech app with no SEBI registration wants to place orders for its users through a broker's API using one shared API key. Is this possible, and if not, what is the nearest compliant setup?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A fintech app with no SEBI registration wants to place orders for its users through a broker's API using one shared API key. Is this possible, and if not, what is the nearest compliant setup?",
       "API access standards retail investors",
-      "Shared API key multiple users",
+      "Shared API key prohibition rules",
       "Algo provider empanelment requirements",
-      "Static IP owner API trading",
-      "Broker API registration obligations",
-      "Unregistered fintech algo trading rules"
+      "Broker API client identification controls",
+      "Unregistered fintech trading API restrictions",
+      "Retail algo operational modalities API"
     ]
   },
   "s04": {
     "scenario": "An algo provider wants to get empanelled with NSE. It has ISO 27001 certification in progress but no CMM or SOC certifications. Can it apply now, and what does it need?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "An algo provider wants to get empanelled with NSE. It has ISO 27001 certification in progress but no CMM or SOC certifications. Can it apply now, and what does it need?",
-      "NSE algo provider empanelment criteria",
-      "ISO 27001 CMM SOC certification requirements",
+      "Algo provider empanelment criteria NSE",
+      "ISO 27001 certification requirement algo",
+      "CMMI SOC certification algo provider",
       "Algo provider registration documents NSE",
       "Empanelment process algo provider NSE",
-      "Algo provider net worth criteria",
-      "Algo provider testing software requirements"
+      "Algo provider risk management testing"
     ]
   },
   "s05": {
     "scenario": "A research analyst whose clients are mostly institutional investors asks whether it must keep call recordings of its conversations with these clients.",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A research analyst whose clients are mostly institutional investors asks whether it must keep call recordings of its conversations with these clients.",
-      "call recording research analyst clients",
-      "recordings institutional investor research analyst",
-      "research analyst compliance call logs",
-      "SEBI research analyst communication records",
-      "mandatory call recording research entity",
-      "research analyst client interaction documentation"
+      "research analyst call recording requirement",
+      "institutional investor communication record retention",
+      "research analyst compliance obligations clients",
+      "SEBI research analyst regulations recording",
+      "research analyst client interaction documentation",
+      "master circular research analyst records"
     ]
   },
   "s06": {
     "scenario": "An empanelled algo provider wants to give static IPs to its ordinary retail subscribers by classifying them as 'tech-savvy' clients, so their orders bypass its own platform. Is this allowed?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "An empanelled algo provider wants to give static IPs to its ordinary retail subscribers by classifying them as 'tech-savvy' clients, so their orders bypass its own platform. Is this allowed?",
       "static IP tech-savvy retail investors",
       "algo provider static IP subscribers",
-      "bypass algo provider platform orders",
+      "bypass platform API access standards",
       "empanelled algo provider obligations retail",
-      "API access standards retail clients",
-      "prohibitions algo provider retail investors"
+      "API trading without registered algo",
+      "retail investor classification tech-savvy"
     ]
   },
   "s07": {
     "scenario": "A retail investor paid a freelance developer to build a trading algo and wants to run it through the broker's API from his own static IP as a 'tech-savvy' client. Can he?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A retail investor paid a freelance developer to build a trading algo and wants to run it through the broker's API from his own static IP as a 'tech-savvy' client. Can he?",
       "tech-savvy retail investor static IP",
+      "freelance developer algo provider empanelment",
       "API access standards retail clients",
-      "algo provider empanelment requirements",
-      "freelance developer algo registration",
-      "API trading without algo provider",
-      "retail algo operational modalities"
+      "algo provider registration requirements",
+      "client generated registered algos",
+      "prohibitions unregistered algo providers"
     ]
   },
   "s08": {
     "scenario": "A tech-savvy retail investor has a registered algo of his own and wants to let a friend use it on the friend's trading account.",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A tech-savvy retail investor has a registered algo of his own and wants to let a friend use it on the friend's trading account.",
       "sharing registered algo with friend",
-      "static IP owner retail investor",
-      "algo ID portability across brokers",
+      "static IP requirement retail algo",
       "API access standards retail clients",
-      "prohibition on third party algo use",
-      "tech-savvy retail investor algo rules"
+      "algo ID tagging requirements",
+      "prohibitions on algo sharing",
+      "retail investor algo registration rules"
     ]
   },
   "s09": {
     "scenario": "A broker wants its API algo clients to be able to send market orders, and IOC orders in the commodity segment. Is this permitted?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A broker wants its API algo clients to be able to send market orders, and IOC orders in the commodity segment. Is this permitted?",
-      "market orders commodity segment API",
-      "IOC orders commodity segment permitted",
-      "API access standards commodity trading",
-      "retail algo commodity segment restrictions",
-      "order types allowed API algo clients",
-      "commodity segment API algo trading rules"
+      "API algo market orders commodity",
+      "IOC orders commodity segment API",
+      "Retail algo order type restrictions",
+      "Commodity segment API trading rules",
+      "Algo provider commodity segment empanelment",
+      "NSE API order type limitations"
     ]
   },
   "s10": {
     "scenario": "A stockbroker missed all of SEBI's glide-path milestones for the retail algo framework. In February 2026 it wants to onboard new retail clients for API-based algo trading.",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A stockbroker missed all of SEBI's glide-path milestones for the retail algo framework. In February 2026 it wants to onboard new retail clients for API-based algo trading.",
-      "broker missed glide path milestones",
-      "retail algo implementation timeline extension",
+      "SEBI retail algo glide path milestones",
+      "NSE retail algo implementation standards",
       "API access standards retail clients",
-      "algo provider empanelment requirements",
-      "stock broker compliance penalties",
-      "retail algo operational modalities"
+      "Stock broker algo trading compliance",
+      "Algo provider empanelment requirements",
+      "Retail algo trading prohibitions penalties"
     ]
   },
   "s11": {
     "scenario": "A broker wants to host the server that routes its clients' API orders to the exchange on a cloud region in Singapore to save cost.",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A broker wants to host the server that routes its clients' API orders to the exchange on a cloud region in Singapore to save cost.",
-      "server hosting location requirements",
-      "API order routing server location",
-      "cloud region Singapore API trading",
-      "broker server hosting jurisdiction",
-      "API access standards server location",
-      "cyber security server location rules"
+      "API server hosting location requirements",
+      "Cloud region restrictions for API trading",
+      "Broker API infrastructure compliance rules",
+      "Static IP address mandate for API",
+      "Cyber security requirements for trading software",
+      "API access standards for clients"
     ]
   },
   "s12": {
     "scenario": "A broker providing API trading wants to match buy and sell orders between its own API clients internally before sending the rest to the exchange.",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A broker providing API trading wants to match buy and sell orders between its own API clients internally before sending the rest to the exchange.",
-      "internal order matching API clients",
-      "broker internal matching prohibited",
-      "API trading order routing rules",
-      "broker server hosting API trading",
-      "API client order execution standards",
-      "prohibited internal matching algo trading"
+      "internal order matching broker API",
+      "broker internal matching prohibited rules",
+      "API trading order routing exchange",
+      "broker API client order handling",
+      "internal matching penalty SEBI broker",
+      "API trading straight through processing"
     ]
   },
   "s13": {
     "scenario": "A broker wants to build its own algo strategies in-house and offer them to its retail clients. What does it need to do?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A broker wants to build its own algo strategies in-house and offer them to its retail clients. What does it need to do?",
-      "Broker generated algos registration",
-      "In-house algo strategy empanelment",
-      "Retail algo broker responsibilities",
-      "Algo ID tagging broker",
-      "Testing broker generated software",
-      "API access broker generated"
+      "Broker generated algos standards",
+      "Algo provider empanelment criteria",
+      "Retail algo API access standards",
+      "Algo strategy registration process",
+      "Broker responsibilities algo trading",
+      "Algo provider testing software"
     ]
   },
   "s14": {
     "scenario": "An algo provider wants to change the logic of a black-box algo that is already registered with the exchange.",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "An algo provider wants to change the logic of a black-box algo that is already registered with the exchange.",
-      "change registered algo logic",
-      "algo strategy registration process",
-      "black box algo modification",
-      "algo provider empanelment criteria",
-      "exchange approval algo changes",
-      "algo ID tagging rules"
+      "Algo strategy registration modification",
+      "Black box algo logic change",
+      "Empanelment criteria algo provider",
+      "Testing software registered algos",
+      "Algo ID tagging requirements",
+      "Risk management algo changes"
     ]
   },
   "s15": {
     "scenario": "A research analyst wants to charge an individual client Rs 2,00,000 a year and collect two years of fees in advance.",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A research analyst wants to charge an individual client Rs 2,00,000 a year and collect two years of fees in advance.",
       "advance fee collection research analyst",
       "maximum fee limit research analyst",
       "research analyst fee collection rules",
       "SEBI research analyst fee regulations",
-      "prepaid fee research analyst client",
+      "advance payment research analyst client",
       "research analyst fee cap annual"
     ]
   },
   "s16": {
     "scenario": "A research analyst wants to use AI tools to generate research recommendations for its clients. What are its obligations?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A research analyst wants to use AI tools to generate research recommendations for its clients. What are its obligations?",
       "AI tools research analyst obligations",
-      "Research analyst AI generated recommendations",
-      "SEBI master circular research analyst AI",
-      "Research analyst disclosure AI usage",
-      "AI tools compliance research entity",
-      "Research analyst AI tool registration"
+      "Research analyst registration requirements",
+      "Master circular research analyst AI",
+      "Research analyst compliance guidelines",
+      "SEBI research analyst regulations AI"
     ]
   },
   "s17": {
     "scenario": "An algo provider was provisionally empanelled but could not complete its ISO 27001 certification within the 3-month window. What happens to its empanelment?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "An algo provider was provisionally empanelled but could not complete its ISO 27001 certification within the 3-month window. What happens to its empanelment?",
-      "provisional empanelment ISO 27001 deadline",
-      "algo provider empanelment revocation conditions",
-      "ISO 27001 certification compliance timeline",
-      "empanelment criteria technical standards",
-      "algo provider registration lapse rules",
-      "NSE empanelment operational modalities"
+      "ISO 27001 certification deadline empanelment",
+      "provisional empanelment lapse conditions",
+      "algo provider empanelment revocation rules",
+      "three month certification window lapse",
+      "empanelment criteria compliance failure",
+      "algo provider registration validity period"
     ]
   },
   "s18": {
     "scenario": "A fintech wants to offer copy-trading: when a lead trader places an order, the same order is automatically placed in all followers' broker accounts via API. How can it do this compliantly?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A fintech wants to offer copy-trading: when a lead trader places an order, the same order is automatically placed in all followers' broker accounts via API. How can it do this compliantly?",
-      "Algo provider empanelment registration criteria",
       "API access standards retail investors",
-      "Broker responsibilities algo trading compliance",
-      "Static IP requirement retail algo",
-      "Algo ID tagging cross broker",
-      "Copy trading API order placement"
+      "Algo provider empanelment registration criteria",
+      "Broker responsibilities API trading compliance",
+      "Copy trading algorithmic trading rules",
+      "Threshold orders per second limits",
+      "Retail algo operational modalities"
     ]
   },
   "s19": {
     "scenario": "How much does NSE charge an algo provider for empanelment, and how long does empanelment take?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "How much does NSE charge an algo provider for empanelment, and how long does empanelment take?",
-      "algo provider empanelment fee NSE",
-      "empanelment timeline algo provider",
-      "algo provider registration charges",
-      "empanelment process duration NSE",
-      "algo provider empanelment application fee"
+      "NSE algo provider empanelment fee",
+      "Algo provider empanelment timeline",
+      "NSE empanelment process algo providers",
+      "Algo provider registration charges",
+      "Empanelment criteria algo provider NSE"
     ]
   },
   "s20": {
     "scenario": "An Indian broker wants to offer retail algo trading on crypto derivatives listed on an offshore exchange through its API.",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "An Indian broker wants to offer retail algo trading on crypto derivatives listed on an offshore exchange through its API.",
       "retail algo trading offshore crypto",
-      "API access standards crypto derivatives",
-      "broker registration crypto algo trading",
-      "prohibited securities algo trading India",
-      "empanelment algo provider crypto assets",
-      "SEBI regulations crypto derivatives trading"
+      "API access standards retail investors",
+      "algo provider empanelment requirements",
+      "stock broker algo trading responsibilities",
+      "prohibited algo trading activities",
+      "crypto derivatives trading regulations"
     ]
   },
   "s21": {
     "scenario": "A retail client sends orders through the broker's API at about 5 orders per second without registering the strategy. How must the broker handle and tag these orders?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A retail client sends orders through the broker's API at about 5 orders per second without registering the strategy. How must the broker handle and tag these orders?",
-      "API access standards unregistered algos",
-      "Broker generated algo tagging rules",
-      "Threshold orders per second limits",
-      "Retail algo operational modalities",
+      "API orders without algo registration",
+      "Threshold orders per second limit",
       "Algo ID tagging requirements",
-      "Static IP retail investor requirements"
+      "Broker responsibilities unregistered API",
+      "Retail investor API access standards",
+      "Order tagging unregistered strategies"
     ]
   },
   "s22": {
     "scenario": "A person who also gives paid advice on cryptocurrency and gold wants to register as a part-time research analyst.",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A person who also gives paid advice on cryptocurrency and gold wants to register as a part-time research analyst.",
       "research analyst registration eligibility criteria",
-      "prohibition paid advice crypto gold",
-      "part time research analyst registration",
-      "research analyst registration application form",
-      "research analyst registration net worth",
-      "research analyst registration prior approval"
+      "prohibition on cryptocurrency research advice",
+      "gold commodity research analyst rules",
+      "part-time research analyst registration process",
+      "research analyst conflict of interest",
+      "SEBI research analyst master circular"
     ]
   },
   "s23": {
     "scenario": "What operational rules apply to a retail client's API static IP and API sessions at a broker?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "What operational rules apply to a retail client's API static IP and API sessions at a broker?",
-      "static IP retail investor rules",
-      "API session limits retail clients",
-      "API access standards retail trading",
-      "retail algo API operational modalities",
-      "API registration requirements retail investors",
-      "static IP undertaking retail algo"
+      "Static IP retail investors undertaking",
+      "API access standards retail clients",
+      "API session limits retail algo",
+      "Broker API facility terms conditions",
+      "Retail algo operational modalities API",
+      "API without registering algo standards"
     ]
   },
   "s24": {
     "scenario": "An empanelled algo provider wants to host black-box strategies created by several independent research analysts on its own platform and offer them to retail clients.",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "An empanelled algo provider wants to host black-box strategies created by several independent research analysts on its own platform and offer them to retail clients.",
-      "empanelled algo provider registration requirements",
-      "research analyst algo provider empanelment rules",
-      "black-box strategy hosting retail client access",
-      "algo ID tagging across brokers compliance",
-      "threshold OPS limits for retail algo providers",
-      "technical controls API registration static IP"
+      "empanelment criteria algo provider",
+      "research analyst registration requirements",
+      "black box algo strategy registration",
+      "algo provider hosting third party",
+      "retail algo API access standards",
+      "algo provider risk management controls"
     ]
   },
   "s25": {
     "scenario": "Which NSE circular currently governs the order types allowed for algo orders, such as market orders, and under which clause?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "Which NSE circular currently governs the order types allowed for algo orders, such as market orders, and under which clause?",
+      "NSE algo order types market order clause",
+      "NSE circular order type restrictions algo",
+      "NSE algo order market order clause",
       "NSE algo order types allowed clause",
-      "NSE market order regulations for algo",
-      "NSE algo order type restrictions clause",
-      "NSE algo order types permitted under which clause"
+      "NSE circular algo order market order",
+      "NSE algo order type market order provision"
     ]
   },
   "s26": {
     "scenario": "Retail clients trade through a broker using an algo platform built by an empanelled vendor and hosted on the broker's infrastructure. Whose static IP must be used?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "Retail clients trade through a broker using an algo platform built by an empanelled vendor and hosted on the broker's infrastructure. Whose static IP must be used?",
-      "Static IP requirement for retail algo brokers",
-      "Empaneled algo vendor IP rules retail clients",
-      "Broker infrastructure hosting static IP compliance",
-      "SEBI NSE static IP exemption retail algo trading",
-      "Static IP owner verification for broker hosted algo platforms"
+      "static IP requirement for retail algo traders",
+      "empanelled algo vendor hosting broker infrastructure rules",
+      "SEBI NSE static IP exemption for tech-savvy retail investors",
+      "broker hosted algo platform registration compliance requirements",
+      "technical controls for static IP in retail algorithmic trading",
+      "exemptions for static IP usage in broker hosted algo systems"
     ]
   },
   "s27": {
     "scenario": "A retail client used an AI chatbot to write the code for their trading strategy and now wants to be treated as a tech-savvy investor with their own static IP. Do they qualify?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A retail client used an AI chatbot to write the code for their trading strategy and now wants to be treated as a tech-savvy investor with their own static IP. Do they qualify?",
-      "Qualify retail client as tech-savvy investor",
-      "Static IP requirement for retail algo providers",
-      "Algo ID tagging across brokers registration",
-      "API registration criteria for static IP owners",
-      "SEBI retail algo empanelment exemption conditions",
-      "NNF facility static IP eligibility for retail investors"
+      "static IP eligibility for tech-savvy retail investors",
+      "requirements for retail algo provider empanelment",
+      "SEBI retail investor participation criteria for algo trading",
+      "NSE criteria for static IP allocation to retail investors",
+      "rules for retail client using AI to develop trading strategy",
+      "exemptions for tech-savvy investors from standard API requirements"
     ]
   },
   "s28": {
     "scenario": "Does an individual tech-savvy retail client running their own algo have to take part in the exchange's monthly mock trading sessions?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "Does an individual tech-savvy retail client running their own algo have to take part in the exchange's monthly mock trading sessions?",
-      "mock trading sessions tech-savvy retail algo",
-      "individual algo registration exemption mock test",
-      "exchange monthly mock trading participation requirement",
-      "tech-savvy retail client algo mock trading session mandatory",
-      "exemptions for individual algo providers mock trading",
-      "NSE mock trading session participation rules for retail algo"
+      "tech-savvy retail algo registration requirement",
+      "exchange monthly mock trading session exemption",
+      "individual algo provider empanelment criteria",
+      "retail algo participation in exchange mock sessions",
+      "exemption from mock trading for self-run algo",
+      "technical controls for retail algo participation"
     ]
   },
   "s29": {
     "scenario": "A broker wants to build a TWAP execution algo in-house and offer it to its retail API clients. What does it need to do?",
-    "made_by": "fc00ca7bed309000",
+    "made_by": "5d719d2f1f8c4466",
     "queries": [
       "A broker wants to build a TWAP execution algo in-house and offer it to its retail API clients. What does it need to do?",
-      "SEBI algo provider registration requirements",
-      "NSE empanelment process for algo providers",
-      "API access standards for retail algo clients",
-      "Static IP requirement for retail algo brokers",
-      "OAuth 2FA compliance for algo API connections",
-      "TWAP algo testing and certification rules"
+      "broker in-house TWAP algo registration",
+      "retail API client algo provider empanelment",
+      "TWAP execution algo threshold limits",
+      "API hosting and identification controls for algo",
+      "SEBI rules for algo provider registration",
+      "broker obligations for algo offering to retail"
     ]
   }
 }
