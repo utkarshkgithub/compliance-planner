@@ -4,7 +4,7 @@ met_min_quality: true
 steps:
   understand: qwen3.8-27b
   draft: nemotron-ultra
-  verify: nemotron-nano
+  verify: nemotron-ultra
 fallbacks:
   understand:
   - nemotron-nano
@@ -17,7 +17,7 @@ fallbacks:
   - qwen3.8-27b
   - gpt-oss-20b
   verify:
-  - nemotron-ultra
+  - nemotron-nano
   - qwen3.8-27b
   - gpt-oss-20b
   - gpt-oss-120b
