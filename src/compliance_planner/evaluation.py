@@ -221,13 +221,19 @@ async def _judge(
     judge_budget = RequestBudget(cap_usd=float("inf"))
     spent = 0.0
     json_tries = 0
+    problem = ""
     for net_try in range(4):
         res = None
         if meter is not None:
             est_in = (len(system) + len(user)) // 3 + 64
             res = await meter.reserve(judge_budget, judge.cost_usd(est_in, 4096))
         try:
-            retry = "" if not text else "\n\nYour previous reply was not valid JSON with a verdict for every item. Return only the JSON."
+            # The judge runs at temperature 0: an identical retry prompt would return the identical
+            # broken reply, so each retry names the problem and the attempt.
+            retry = "" if not text else (
+                f"\n\nAttempt {json_tries + 1}: your previous reply was not valid JSON with a verdict for every "
+                f"item ({problem}). Return only the JSON object, with every key in double quotes."
+            )
             resp = await llm.complete(judge, system, user + retry, max_tokens=4096)
         except LLMError:
             if meter is not None and res is not None:
@@ -248,8 +254,9 @@ async def _judge(
             verdicts = {int(v["id"]): bool(v[key]) for v in _Verdicts.model_validate(extract_json_object(text)).results}
             if all(i in verdicts for i in range(1, n + 1)):
                 return [verdicts[i] for i in range(1, n + 1)], spent
-        except (ValueError, KeyError, TypeError):
-            pass
+            problem = f"verdicts for {len(verdicts)} of {n} items"
+        except (ValueError, KeyError, TypeError) as exc:
+            problem = str(exc)[:200]
         json_tries += 1
         if json_tries >= 3:
             break

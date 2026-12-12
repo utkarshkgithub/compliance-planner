@@ -54,6 +54,8 @@ class LLMResponse:
 
 
 _TRAILING_COMMA_RE = re.compile(r",(\s*[}\]])")
+# A key whose closing quote is missing ({"id: 2): only in key position, after { or a comma.
+_UNCLOSED_KEY_RE = re.compile(r'([{,]\s*)"([A-Za-z_]\w*): ')
 
 
 def extract_json_object(raw_text: str) -> dict | list:
@@ -70,9 +72,9 @@ def extract_json_object(raw_text: str) -> dict | list:
         try:
             return json.loads(body)
         except json.JSONDecodeError:
-            # A trailing comma before a closing bracket is the most common slip in long answers;
-            # removing it is cheaper than asking the model to write the whole answer again.
-            return json.loads(_TRAILING_COMMA_RE.sub(r"\1", body))
+            # Small slips (a trailing comma, a key missing its closing quote) are repaired here:
+            # cheaper than a new call, and a model at temperature 0 would repeat the same reply.
+            return json.loads(_UNCLOSED_KEY_RE.sub(r'\1"\2": ', _TRAILING_COMMA_RE.sub(r"\1", body)))
 
 
 def _is_quota_refusal(resp: httpx.Response) -> bool:

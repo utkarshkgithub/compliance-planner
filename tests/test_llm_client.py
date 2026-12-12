@@ -265,3 +265,12 @@ def test_trailing_comma_in_model_json_is_repaired() -> None:
 
     raw = '{"plan": [{"step": "a", "citations": [{"source": "S1", "quote": "x, y"},]},], "open_questions": []}'
     assert extract_json_object(raw)["plan"][0]["citations"][0]["quote"] == "x, y"
+
+
+def test_key_missing_its_closing_quote_is_repaired_but_quoted_text_is_untouched() -> None:
+    from compliance_planner.llm.client import extract_json_object
+
+    raw = '{"results": [{"id": 1, "settled": true}, {"id: 2, "settled": false}], "note": "Note: keep this"}'
+    out = extract_json_object(raw)
+    assert out["results"][1] == {"id": 2, "settled": False}
+    assert out["note"] == "Note: keep this"
