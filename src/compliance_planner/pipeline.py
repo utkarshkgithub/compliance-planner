@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 
 STEPS = ("decompose", "plan", "verify")
 
-PER_QUERY_K = 20  # results taken from each search query before they are fused
+PER_QUERY_K = 80  # results taken from each search query before they are fused (80 beat 20 on key-point recall)
 RETRIEVE_RRF_K = 15  # reciprocal-rank constant for fusing across decomposed queries
 SCENARIO_QUERY_WEIGHT = 1.5  # the scenario itself counts more than each generated query
 MAX_SOURCES = 40  # upper bound on passages; the character budget below is what normally decides
