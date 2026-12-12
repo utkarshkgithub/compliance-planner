@@ -23,7 +23,8 @@ from compliance_planner.llm import LLMClient, ModelConfig, extract_json_object
 from compliance_planner.llm.budget import BudgetExceeded, CostMeter, RequestBudget
 from compliance_planner.pipeline import Planner, PlanResult
 from compliance_planner.precedence import Manifest
-from compliance_planner.schemas import PlanResponse
+from compliance_planner.schemas import OpenQuestion, PlanResponse
+from compliance_planner.verify import match_quote
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,26 @@ def _gold_hits(gold: tuple[GoldCitation, ...], found: set[tuple[str, int]]) -> l
     return [any((g.document, p) in found for p in g.pages) for g in gold]
 
 
+def evidence_hits(s: Scenario, sources: list[Chunk]) -> list[bool | None]:
+    """Per key point: did a passage holding its evidence phrase reach the draft model?
+
+    None for a key point without evidence (a point the documents do not state). A key point may
+    list alternative phrases; one found is enough.
+    """
+    by_page: dict[tuple[str, int], list[str]] = {}
+    for c in sources:
+        by_page.setdefault((c.doc, c.page), []).append(c.text)
+    text = {k: "\n".join(v) for k, v in by_page.items()}
+    out: list[bool | None] = []
+    for k in s.key_points:
+        evidence = k.get("evidence") or []
+        if not evidence:
+            out.append(None)
+            continue
+        out.append(any(match_quote(e["phrase"], text.get((e["document"], e["page"]), "")) is not None for e in evidence))
+    return out
+
+
 def _pct(values: list[float]) -> float | None:
     return round(100 * statistics.mean(values), 1) if values else None
 
@@ -87,9 +108,11 @@ def _percentile(values: list[float], q: float) -> float | None:
 # ---- retrieval ----------------------------------------------------------------------------------
 async def queries_for(planner: Planner, scenarios: list[Scenario], cache_path: pathlib.Path) -> dict[str, list[str]]:
     cache = json.loads(cache_path.read_text()) if cache_path.is_file() else {}
+    made_by = planner.decompose_fingerprint  # queries from another model or prompt are written again
     for s in scenarios:
-        if cache.get(s.id, {}).get("scenario") != s.scenario:
-            cache[s.id] = {"scenario": s.scenario, "queries": await planner.decompose(s.scenario)}
+        entry = cache.get(s.id, {})
+        if entry.get("scenario") != s.scenario or entry.get("made_by") != made_by:
+            cache[s.id] = {"scenario": s.scenario, "made_by": made_by, "queries": await planner.decompose(s.scenario)}
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             cache_path.write_text(json.dumps(cache, indent=2, ensure_ascii=False))
     return {s.id: cache[s.id]["queries"] for s in scenarios}
@@ -101,17 +124,32 @@ async def evaluate_retrieval(planner: Planner, scenarios: list[Scenario], querie
         sources: list[Chunk] = await planner.select_sources(s.scenario, queries[s.id])
         found = {(c.doc, c.page) for c in sources}
         hits = _gold_hits(s.citations, found)
+        evidence = evidence_hits(s, sources)
+        scored_evidence = [e for e in evidence if e is not None]
         rows.append(
             {
                 "id": s.id,
+                "tags": list(s.tags),
                 "gold_recall": sum(hits) / len(hits) if hits else None,
                 "missed": [g.document for g, h in zip(s.citations, hits) if not h],
+                "key_points_with_evidence": len(scored_evidence),
+                "key_points_evidence_found": sum(scored_evidence),
+                "evidence_not_retrieved": [k["point"] for k, e in zip(s.key_points, evidence) if e is False],
                 "sources": len(sources),
                 "source_chars": sum(len(c.text) for c in sources),
             }
         )
     scored = [r["gold_recall"] for r in rows if r["gold_recall"] is not None]
+
+    def evidence_pct(subset: list[dict]) -> float | None:
+        total = sum(r["key_points_with_evidence"] for r in subset)
+        return round(100 * sum(r["key_points_evidence_found"] for r in subset) / total, 1) if total else None
+
     summary = {
+        # share of key points whose evidence passage is among the passages given to the draft model
+        "key_point_evidence_recall_pct": evidence_pct(rows),
+        "key_point_evidence_recall_tuning_set_pct": evidence_pct([r for r in rows if "holdout" not in r["tags"]]),
+        # document-level: a gold document counts as found if any one of its listed pages was retrieved
         "source_recall_pct": _pct(scored),
         "scenarios_full_recall": sum(1 for v in scored if v == 1.0),
         "scenarios_scored": len(scored),
@@ -133,6 +171,13 @@ it: the answer presents it as true or as allowed. If the answer says the opposit
 allowed, raises it only as an open question, or does not address it, the answer does not assert it.
 Return only JSON: {"results": [{"id": 1, "asserted": true}, ...]}"""
 
+JUDGE_OPEN_SYSTEM = """You grade the open questions of a compliance assistant's answer. An open question
+claims that the regulatory documents leave a point unsettled. You get numbered OPEN QUESTIONS and a list
+of SETTLED STATEMENTS: facts the documents do state. For each open question, decide whether it is
+settled: one of the statements directly answers it, or it treats as unknown or unclear something a
+statement states. A question about a further detail that no statement gives is not settled.
+Return only JSON: {"results": [{"id": 1, "settled": true}, ...]}"""
+
 JUDGE_SUPPORT_SYSTEM = """You check citations. For each numbered claim you get the claim and the exact
 text quoted from the cited document. Decide whether the quoted text supports the claim: it must state
 it or directly imply it. Related-but-different content does not count.
@@ -141,6 +186,15 @@ Return only JSON: {"results": [{"id": 1, "supported": true}, ...]}"""
 
 class _Verdicts(BaseModel):
     results: list[dict]
+
+
+_BOILERPLATE_MARKS = ("does this apply:", "is not given as a confirmed step")
+
+
+def is_boilerplate_open_question(q: OpenQuestion) -> bool:
+    """An open question that says nothing about what the documents leave unclear."""
+    text = f"{q.question} {q.why_unclear}".lower()
+    return len(q.why_unclear.strip()) < 15 or any(mark in text for mark in _BOILERPLATE_MARKS)
 
 
 def _render_answer(r: PlanResponse) -> str:
@@ -208,7 +262,7 @@ async def evaluate_end_to_end(
     pending = [s for s in scenarios if s.id not in finished]
     sem = asyncio.Semaphore(max(1, concurrency))
 
-    async def _judge_answer(s: Scenario, r: PlanResponse) -> tuple[list[bool], float, list[bool]]:
+    async def _judge_answer(s: Scenario, r: PlanResponse) -> tuple[list[bool], float, list[bool], list[bool]]:
         def numbered(items: list[str]) -> str:
             return "\n".join(f"{i}. {t}" for i, t in enumerate(items, start=1))
 
@@ -233,7 +287,18 @@ async def evaluate_end_to_end(
             )
             supported, cost2 = await _judge(llm, judge, JUDGE_SUPPORT_SYSTEM, claim_text, len(claims), "supported", meter=meter)
             judge_cost += cost2
-        return verdicts, judge_cost, supported
+        # Open questions against the points the documents do settle (the scenario's other key points).
+        settled_points = [k["point"] for k in s.key_points if k.get("section") != "open_questions"]
+        open_settled: list[bool] = []
+        if r.open_questions and settled_points:
+            questions = [f"{q.question} (why unclear: {q.why_unclear})" for q in r.open_questions]
+            open_settled, cost3 = await _judge(
+                llm, judge, JUDGE_OPEN_SYSTEM,
+                f"OPEN QUESTIONS:\n{numbered(questions)}\n\nSETTLED STATEMENTS:\n" + "\n".join(f"- {p}" for p in settled_points),
+                len(questions), "settled", meter=meter,
+            )
+            judge_cost += cost3
+        return verdicts, judge_cost, supported, open_settled
 
     async def _eval_one(s: Scenario) -> dict:
         async with sem:
@@ -254,7 +319,7 @@ async def evaluate_end_to_end(
             r = result.response
 
             try:
-                verdicts, judge_cost, supported = await _judge_answer(s, r)
+                verdicts, judge_cost, supported, open_settled = await _judge_answer(s, r)
             except BudgetExceeded:
                 if stop_on_budget:
                     raise
@@ -277,14 +342,27 @@ async def evaluate_end_to_end(
             }
             stale = sorted({d for d, _ in cited if d in s.must_not_rely_on or not manifest.in_force(d)})
             hits = _gold_hits(s.citations, cited)
+            evidence = evidence_hits(s, result.sources)
             row = {
                 "id": s.id,
                 "tags": list(s.tags),
+                "expect_open_question": s.expect_open_question,
                 "key_point_coverage": sum(covered) / len(covered),
                 # accuracy: covered key points, minus one for every forbidden statement the answer makes
                 "accuracy": max(0.0, (sum(covered) - sum(violated)) / len(covered)),
                 "key_points_missed": [k["point"] for k, ok in zip(s.key_points, covered) if not ok],
                 "forbidden_stated": [t for t, bad in zip(s.must_not_include, violated) if bad],
+                # per key point: was its evidence passage given to the draft model (None = no evidence listed)
+                "evidence_in_sources": evidence,
+                "missed_with_evidence_in_sources": [
+                    k["point"] for k, ok, e in zip(s.key_points, covered, evidence) if not ok and e is True
+                ],
+                "missed_evidence_not_retrieved": [
+                    k["point"] for k, ok, e in zip(s.key_points, covered, evidence) if not ok and e is False
+                ],
+                "open_questions": len(r.open_questions),
+                "settled_raised_as_open": [q.question for q, bad in zip(r.open_questions, open_settled) if bad],
+                "boilerplate_open_questions": sum(is_boilerplate_open_question(q) for q in r.open_questions),
                 "citation_recall": sum(hits) / len(hits) if hits else None,
                 "draft_claims": len(claims) + dropped_claims + moved_claims,
                 "dropped_claims": dropped_claims,
@@ -296,6 +374,7 @@ async def evaluate_end_to_end(
                 "open_question_detected": bool(r.open_questions) if s.expect_open_question else None,
                 "stale_citations": stale,
                 "cost_usd": r.usage.cost_usd,
+                "cost_by_step_usd": {k: round(v, 6) for k, v in result.cost_by_step.items()},
                 "judge_cost_usd": judge_cost,
                 "input_tokens": r.usage.input_tokens,
                 "output_tokens": r.usage.output_tokens,
@@ -329,6 +408,10 @@ async def evaluate_end_to_end(
     halluc = sum(r["unsupported_final_claims"] for r in rows) / final if final else 0.0
     tuned = [r for r in all_rows if "holdout" not in r["tags"]]
     held = [r for r in all_rows if "holdout" in r["tags"]]
+    with_evidence = [e for r in rows for e in r["evidence_in_sources"] if e is not None]
+    settled_rows = [r for r in rows if not r["expect_open_question"]]
+    unsettled_rows = [r for r in rows if r["expect_open_question"]]
+    steps = sorted({k for r in rows for k in r["cost_by_step_usd"]})
     summary = {
         "scenarios": len(all_rows),
         "failed": [r["id"] for r in all_rows if r["error"] is not None],
@@ -340,6 +423,19 @@ async def evaluate_end_to_end(
         "accuracy_holdout_pct": _pct([r["accuracy"] for r in held]),
         "key_point_coverage_pct": _pct([r["key_point_coverage"] for r in all_rows]),
         "forbidden_statements_made": sum(len(r["forbidden_stated"]) for r in rows),
+        # retrieval, on the passages the draft model really received in this run
+        "key_point_evidence_recall_pct": round(100 * sum(with_evidence) / len(with_evidence), 1) if with_evidence else None,
+        "key_points_missed_with_evidence_in_sources": sum(len(r["missed_with_evidence_in_sources"]) for r in rows),
+        "key_points_missed_evidence_not_retrieved": sum(len(r["missed_evidence_not_retrieved"]) for r in rows),
+        # open questions: settled points raised as open (target 0), and how many are asked
+        "settled_points_raised_as_open": sum(len(r["settled_raised_as_open"]) for r in rows),
+        "boilerplate_open_questions": sum(r["boilerplate_open_questions"] for r in rows),
+        "open_questions_per_answer_settled_scenarios": round(statistics.mean(r["open_questions"] for r in settled_rows), 2)
+        if settled_rows
+        else None,
+        "open_questions_per_answer_unsettled_scenarios": round(statistics.mean(r["open_questions"] for r in unsettled_rows), 2)
+        if unsettled_rows
+        else None,
         "hallucination_rate_pct": round(100 * halluc, 1) if final else None,
         "pre_verification_unsupported_pct": round(
             100
@@ -360,6 +456,7 @@ async def evaluate_end_to_end(
         "open_question_detection_pct": _pct([r["open_question_detected"] for r in rows if r["open_question_detected"] is not None]),
         "stale_citation_scenarios": sum(1 for r in rows if r["stale_citations"]),
         "cost_per_answer_usd": round(statistics.mean(r["cost_usd"] for r in rows), 6) if rows else None,
+        "cost_by_step_usd": {k: round(statistics.mean(r["cost_by_step_usd"].get(k, 0.0) for r in rows), 6) for k in steps},
         "avg_input_tokens": int(statistics.mean(r["input_tokens"] for r in rows)) if rows else None,
         "avg_output_tokens": int(statistics.mean(r["output_tokens"] for r in rows)) if rows else None,
         "latency_p50_s": round(_percentile(lat, 0.5), 1) if lat else None,

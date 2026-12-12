@@ -1,7 +1,7 @@
 """decompose (LLM) -> retrieve (local, optional rerank) -> plan (LLM) -> verify (code quote check + LLM support check)."""
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import pathlib
 import hashlib
 import json
@@ -112,6 +112,7 @@ class PlanResult:
     sources: list[Chunk]
     dropped: list[dict]  # claims removed by verification, for inspection
     cached: bool = False  # served from the response cache (no model calls, no cost)
+    cost_by_step: dict[str, float] = field(default_factory=dict)  # USD per step, for benchmark reports
 
 
 class Planner:
@@ -138,6 +139,8 @@ class Planner:
         self.chains = {s: list(gateway.chains[s]) for s in STEPS}  # model chain per step, for reports
         self._allowed_docs = {d for d in manifest.docs if manifest.in_force(d)}
         self._cache = cache
+        # Identifies who writes the search queries, so saved benchmark queries are not reused across models or prompts.
+        self.decompose_fingerprint = fingerprint({"prompt": DECOMPOSE_SYSTEM, "model": self.chains["decompose"][0]})
         self.config_fingerprint = fingerprint(
             {
                 "prompts": [DECOMPOSE_SYSTEM, PLAN_SYSTEM, SUPPORT_SYSTEM],
@@ -195,7 +198,7 @@ class Planner:
             latency_ms=int((time.perf_counter() - started) * 1000),
             models=[ModelUse(step=step, model=model_id) for step, model_id in ledger.calls],
         )
-        return PlanResult(response=response, sources=sources, dropped=dropped)
+        return PlanResult(response=response, sources=sources, dropped=dropped, cost_by_step=dict(ledger.cost_by_step))
 
     async def decompose(self, scenario: str, ledger: RequestBudget | None = None) -> list[str]:
         """Scenario -> search queries (the scenario itself is always the first query)."""
@@ -241,6 +244,7 @@ class Planner:
             return None
         await self._gateway.meter.settle(ledger, reservation, reranker.cfg.cost_usd(ranking.tokens))
         ledger.calls.append(("rerank", reranker.cfg.model))
+        ledger.cost_by_step["rerank"] = ledger.cost_by_step.get("rerank", 0.0) + reranker.cfg.cost_usd(ranking.tokens)
         chosen: list[Chunk] = []
         used = 0
         for i in ranking.order:

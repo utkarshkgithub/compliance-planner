@@ -77,3 +77,78 @@ def test_resume_skips_finished_scenarios():
     report = asyncio.run(ev.evaluate_end_to_end(Boom(), None, None, None, scenarios, 0.1, done_rows=[kept]))
     assert len(asked) == 1 and asked[0] != s01.scenario  # only s19 ran
     assert [r["id"] for r in report["rows"]] == ["s01", "s19"]
+
+
+def test_key_point_evidence_points_at_in_force_documents() -> None:
+    with_evidence = 0
+    for s in SCENARIOS:
+        for k in s.key_points:
+            for e in k.get("evidence", []):
+                assert e["document"] in MANIFEST and MANIFEST.in_force(e["document"]), (s.id, e)
+                assert e["page"] >= 1 and len(e["phrase"]) >= 12, (s.id, e)
+            with_evidence += bool(k.get("evidence"))
+            if k.get("section") == "open_questions":
+                assert not k.get("evidence"), (s.id, k["point"])  # a point the documents do not state has no evidence
+    assert with_evidence >= 80
+
+
+def test_evidence_hits_needs_the_phrase_on_the_right_page() -> None:
+    from compliance_planner.evaluation import Scenario, evidence_hits
+    from compliance_planner.index import Chunk
+
+    s = Scenario(
+        id="x", scenario="q", tags=(), citations=(), must_not_rely_on=(), must_not_include=(),
+        expect_not_allowed=False, expect_open_question=False,
+        key_points=(
+            {"point": "limit", "evidence": [{"document": "a.pdf", "page": 3, "phrase": "not exceeding 10 orders per second"}]},
+            {"point": "either", "evidence": [{"document": "a.pdf", "page": 9, "phrase": "must be empanelled with exchanges"},
+                                             {"document": "b.pdf", "page": 1, "phrase": "shall be empaneled with Exchanges"}]},
+            {"point": "not in the documents"},
+        ),
+    )
+    right = Chunk(id="a:p3:c0", doc="a.pdf", page=3, section="2", text="TOPS is initially set at not exceeding 10 orders\nper second per exchange.")
+    wrong_page = Chunk(id="a:p4:c0", doc="a.pdf", page=4, section="2", text="not exceeding 10 orders per second")
+    other = Chunk(id="b:p1:c0", doc="b.pdf", page=1, section="1", text="Algo providers shall be empaneled with Exchanges.")
+    assert evidence_hits(s, [right, other]) == [True, True, None]
+    assert evidence_hits(s, [wrong_page]) == [False, False, None]
+
+
+def test_boilerplate_open_questions_are_recognised() -> None:
+    from compliance_planner.evaluation import is_boilerplate_open_question
+    from compliance_planner.schemas import OpenQuestion
+
+    assert is_boilerplate_open_question(OpenQuestion(question="Does this apply: register the algo?", why_unclear="The text cited for it does not clearly state it."))
+    assert is_boilerplate_open_question(OpenQuestion(question="What fee applies?", why_unclear="unclear"))
+    assert not is_boilerplate_open_question(
+        OpenQuestion(question="What happens if the 3-month ISO deadline is missed?",
+                     why_unclear="The corrigendum sets the deadline but states no consequence for missing it.")
+    )
+
+
+def test_eval_summary_refuses_runs_that_are_not_comparable(tmp_path) -> None:
+    import json
+
+    import pytest
+
+    from compliance_planner import eval_summary
+
+    def run(name: str, sha: str, quality: float) -> pathlib.Path:
+        d = tmp_path / name
+        d.mkdir()
+        summary = {
+            "scenarios_sha256": sha, "judge_model": "j", "models_by_step": {"plan": ["m", "n"]}, "rerank": {"max_sources": 18, "model": None},
+            "end_to_end": {"scenarios": 1, "failed": [], "quality_unrounded": quality, "accuracy_pct": 100 * quality,
+                           "cost_per_answer_usd": 0.01, "cost_by_step_usd": {"plan": 0.009}},
+        }
+        (d / "summary.json").write_text(json.dumps(summary))
+        row = {"id": "s01", "key_points_missed": ["p"] if quality < 0.8 else [], "missed_evidence_not_retrieved": [], "settled_raised_as_open": []}
+        (d / "end_to_end_rows.jsonl").write_text(json.dumps(row))
+        return d
+
+    a, b, c = run("a", "sha1", 0.9), run("b", "sha1", 0.7), run("c", "sha2", 0.9)
+    report = eval_summary.summarize_runs([a, b])
+    assert report["metrics"]["Quality"] == {"mean": 0.8, "min": 0.7, "max": 0.9, "runs": [0.9, 0.7]}
+    assert report["key_points_missed"] == [{"id": "s01", "point": "p", "runs_missed": 1, "runs_not_retrieved": 0}]
+    assert "Quality | 0.8" in eval_summary.render(report, min_missed=1)
+    with pytest.raises(eval_summary.NotComparable, match="scenarios_sha256"):
+        eval_summary.summarize_runs([a, c])

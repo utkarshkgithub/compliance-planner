@@ -180,6 +180,7 @@ class Gateway:
                 await self.meter.settle(budget, reservation, resp.cost_usd, resp.input_tokens, resp.output_tokens)
                 limiter.settle(tokens, resp.input_tokens + resp.output_tokens)
                 budget.calls.append((step, cfg.id))
+                budget.cost_by_step[step] = budget.cost_by_step.get(step, 0.0) + resp.cost_usd
                 self.records.append(CallRecord(step, cfg.id, started, "ok", resp.input_tokens, resp.output_tokens))
                 return resp
         assert last is not None

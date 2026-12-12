@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 from collections import Counter
+import hashlib
 import json
 import logging
 import os
@@ -92,6 +93,9 @@ def cmd_eval(args: argparse.Namespace) -> None:
             queries = await ev.queries_for(planner, scenarios, pathlib.Path("data/eval/queries.json"))
             report = {"label": args.label, "retrieval": await ev.evaluate_retrieval(planner, scenarios, queries)}
             report["models_by_step"] = planner.chains
+            # What a run must share with another to be averaged with it (see eval-summary).
+            report["scenarios_sha256"] = hashlib.sha256(pathlib.Path(args.scenarios).read_bytes()).hexdigest()
+            report["git_commit"] = _git_commit()
             if not args.retrieval_only:
 
                 done = len(done_rows)
@@ -128,6 +132,26 @@ def cmd_eval(args: argparse.Namespace) -> None:
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary, indent=2))
     print(f"report: {out}")
+
+
+def _git_commit() -> str | None:
+    import subprocess
+
+    try:
+        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() or None
+
+
+def cmd_eval_summary(args: argparse.Namespace) -> None:
+    from compliance_planner import eval_summary
+
+    try:
+        report = eval_summary.summarize_runs([pathlib.Path(r) for r in args.runs])
+    except eval_summary.NotComparable as exc:
+        raise SystemExit(f"runs cannot be averaged: {exc}") from exc
+    print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else eval_summary.render(report, args.min_missed))
 
 
 def cmd_cache_bench(args: argparse.Namespace) -> None:
@@ -307,6 +331,12 @@ def main() -> None:
     ev.add_argument("--resume", metavar="REPORT_DIR", help="continue a stopped run in this report directory")
     ev.add_argument("--judge", default=None, help="judge model id from models.yaml (default: JUDGE_MODEL_ID)")
     ev.set_defaults(func=cmd_eval)
+    es = sub.add_parser("eval-summary", help="average comparable eval runs (same scenarios, judge, models and passages)")
+    es.add_argument("runs", nargs="+", help="eval report directories (reports/eval/<run>)")
+    es.add_argument("--min-missed", type=int, default=2, help="list key points missed in at least this many runs")
+    es.add_argument("--json", action="store_true", help="print the full report as JSON")
+    es.set_defaults(func=cmd_eval_summary)
+
     cb = sub.add_parser("cache-bench", help="measure the response cache with real pipeline runs")
     cb.add_argument("--scenarios", default="eval/scenarios.jsonl")
     cb.add_argument("--ids", default="s03,s09,s11,s12,s19", help="scenarios for the cold/warm passes")

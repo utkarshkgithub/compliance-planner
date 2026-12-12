@@ -26,6 +26,7 @@ class RequestBudget:
     input_tokens: int = 0
     output_tokens: int = 0
     calls: list[tuple[str, str]] = field(default_factory=list)  # (step, model id) per successful call
+    cost_by_step: dict[str, float] = field(default_factory=dict)  # USD spent per pipeline step
     deadline: float | None = None  # monotonic time after which no new model call may start waiting
 
 
