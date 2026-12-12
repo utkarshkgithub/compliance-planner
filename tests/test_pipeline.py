@@ -26,7 +26,7 @@ class FakeIndex:
 
     def search(self, query, allowed_docs, k=8, pool=50):
         self.allowed_seen = allowed_docs
-        return [c for c in (C_CRITERIA, C_OLD) if c.doc in allowed_docs]
+        return [c for c in (C_CRITERIA, C_CORR, C_OLD) if c.doc in allowed_docs]
 
     def embed_query(self, query):
         return np.zeros(3, dtype=np.float32)
@@ -77,13 +77,14 @@ def test_end_to_end_with_verification_and_precedence() -> None:
         "open_questions": [{"question": "Fee?", "why_unclear": "not stated"}],
     }
     support = '{"results": [{"id": 1, "supported": true}]}'
-    result, llm, index = _plan(['{"queries": ["algo provider empanelment criteria"]}', json.dumps(draft), support])
+    resolve = '{"results": [{"id": 1, "settled": false}]}'  # the fee question: no passage answers it
+    result, llm, index = _plan(['{"queries": ["algo provider empanelment criteria"]}', json.dumps(draft), support, resolve])
     r = result.response
 
     # superseded document never reaches retrieval or the prompt
     assert OLD_REGS not in index.allowed_seen
     assert "old regulation text" not in llm.prompts[1]
-    # amending document pulled in next to the amended one, with a precedence note
+    # the amending document's passage is shown with its precedence note
     assert "[S2] 08_NSE_2025-09-19_Corrigendum.pdf, page 2" in llm.prompts[1]
     assert "amended by 08_NSE_2025-09-19_Corrigendum.pdf" in llm.prompts[1]
 
@@ -91,8 +92,9 @@ def test_end_to_end_with_verification_and_precedence() -> None:
     assert [s.step for s in r.plan] == ["Get ISO 27001 within 3 months of provisional empanelment"]
     assert r.plan[0].citations[0].document == CORRIGENDUM and r.plan[0].citations[0].page == 2
     assert any(d.get("step") == "Invented step" for d in result.dropped)
-    assert r.usage.input_tokens == 300 and r.usage.cost_usd > 0
-    assert [m.step for m in r.usage.models] == ["decompose", "plan", "verify"]
+    assert r.usage.cost_usd > 0
+    assert r.usage.input_tokens == 400 and [m.step for m in r.usage.models] == ["decompose", "plan", "verify", "verify"]
+    assert [q.question for q in r.open_questions] == ["Fee?"]
     assert "Relied on NSE circular NSE/INVG/70309 dated 2025-09-19, which amends" in r.plan[0].why
 
 
@@ -111,13 +113,47 @@ def _draft(step: str, source: str, quote: str) -> str:
     )
 
 
-def test_unsupported_claim_moves_to_open_questions() -> None:
-    draft = _draft("Get ISO 27001 within 3 months", "S2", "provisional empanelment subject to completion of the ISO certification")
-    result, _, _ = _plan(['{"queries": ["q"]}', draft, '{"results": [{"id": 1, "supported": false}]}'])
+REJECT = '{"results": [{"id": 1, "supported": false}]}'
+ISO_DRAFT = _draft("Get ISO 27001 within 3 months", "S2", "provisional empanelment subject to completion of the ISO certification")
+
+
+def test_rejected_claim_without_support_is_dropped_not_shown_as_an_open_question() -> None:
+    result, llm, _ = _plan(['{"queries": ["q"]}', ISO_DRAFT, REJECT, '{"results": [{"id": 1, "settled": false}]}'])
     r = result.response
     assert r.plan == []
-    assert any("Get ISO 27001 within 3 months" in q.question for q in r.open_questions)
-    assert any(d["kind"] == "moved_to_open_questions" for d in result.dropped)
+    assert "1. CLAIM: Get ISO 27001 within 3 months" in llm.prompts[3]
+    assert [q.question for q in r.open_questions] == ["Can a compliant plan for this scenario be established from the documents?"]
+    assert {"kind": "claim_rejected", "claim": "Get ISO 27001 within 3 months"} in result.dropped
+
+
+def test_rejected_claim_is_kept_when_a_passage_supports_it() -> None:
+    found = '{"results": [{"id": 1, "settled": true, "source": "P1", "quote": "ISO certification (New) - 27001:2022"}]}'
+    result, _, _ = _plan(['{"queries": ["q"]}', ISO_DRAFT, REJECT, found])
+    (step,) = result.response.plan
+    assert step.citations[0].document == CRITERIA and step.citations[0].quote == "ISO certification (New) - 27001:2022"
+    assert result.response.open_questions == []
+
+    invented = '{"results": [{"id": 1, "settled": true, "source": "P1", "quote": "certification within ninety days"}]}'
+    result, _, _ = _plan(['{"queries": ["q"]}', ISO_DRAFT, REJECT, invented])
+    assert result.response.plan == []  # a quote that is not in the passage does not bring the claim back
+
+
+def test_open_question_the_documents_answer_becomes_a_cited_step() -> None:
+    draft = json.loads(ISO_DRAFT)
+    draft["open_questions"] = [
+        {"question": "Which ISO certification is required?", "why_unclear": "The sources name no standard."},
+        {"question": "What is the empanelment fee?", "why_unclear": "The sources list criteria but state no fee."},
+        {"question": "Blank reason?", "why_unclear": " "},
+    ]
+    resolve = json.dumps({"results": [
+        {"id": 1, "settled": True, "source": "P1", "quote": "ISO certification (New) - 27001:2022", "answer": "ISO 27001:2022 is required."},
+        {"id": 2, "settled": False},
+    ]})
+    result, _, _ = _plan(['{"queries": ["q"]}', json.dumps(draft), '{"results": [{"id": 1, "supported": true}]}', resolve])
+    r = result.response
+    assert [s.step for s in r.plan] == ["Get ISO 27001 within 3 months", "ISO 27001:2022 is required."]
+    assert r.plan[1].citations[0].document == CRITERIA
+    assert [q.question for q in r.open_questions] == ["What is the empanelment fee?"]
 
 
 def test_real_quote_with_wrong_label_is_repaired() -> None:
@@ -214,3 +250,35 @@ def test_selected_config_for_another_model_set_falls_back_to_configured_models(t
         chains = resolve_chains([a, b], None, sel)
     assert chains == {s: ["a", "b"] for s in STEPS}
     assert "re-run" in caplog.text
+
+
+def test_quote_from_the_second_page_of_a_joined_passage_cites_that_page() -> None:
+    text = "1. Orders at a speed exceeding the Threshold Order Per Second\ni.e. 10 OPS must be registered."
+    joined = Chunk("03:p3:c1", CRITERIA, 3, "C", text, page_starts=((text.index("i.e."), 4),))
+
+    class OneChunkIndex(FakeIndex):
+        def search(self, query, allowed_docs, k=8, pool=50):
+            return [joined]
+
+    draft = _draft("Register above 10 OPS", "S1", "i.e. 10 OPS must be registered")
+    llm = FakeLLM(['{"queries": ["q"]}', draft, '{"results": [{"id": 1, "supported": true}]}'])
+    planner = Planner(OneChunkIndex(), MANIFEST, _gateway(llm))  # type: ignore[arg-type]
+    result = asyncio.run(planner.run("A broker wants clients to run algos via API.", 1.0))
+    (step,) = result.response.plan
+    assert step.citations[0].page == 4
+    assert f"[S1] {CRITERIA}, pages 3-4" in llm.prompts[1]
+
+
+def test_retrieve_fuses_rankings_across_queries_within_a_text_budget(monkeypatch) -> None:
+    import compliance_planner.pipeline as P
+
+    a, b, c = (Chunk(f"x:p1:c{i}", CRITERIA, 1, "s", t * 10) for i, t in enumerate("abc"))
+
+    class RankedIndex(FakeIndex):
+        def search(self, query, allowed_docs, k=8, pool=50):
+            return {"scenario": [a, b, c], "q1": [c, b], "q2": [c, b]}[query]
+
+    planner = Planner(RankedIndex(), MANIFEST, _gateway(FakeLLM([])))  # type: ignore[arg-type]
+    assert [x.id for x in planner.retrieve(["scenario", "q1", "q2"])] == ["x:p1:c2", "x:p1:c1", "x:p1:c0"]
+    monkeypatch.setattr(P, "SOURCE_CHAR_BUDGET", 20)
+    assert [x.id for x in planner.retrieve(["scenario", "q1", "q2"])] == ["x:p1:c2", "x:p1:c1"]

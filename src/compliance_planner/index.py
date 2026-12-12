@@ -1,6 +1,8 @@
 """Chunk index on local disk: chunks.jsonl + embeddings.npy, hybrid BM25 + vector search."""
 
 from dataclasses import asdict, dataclass
+import collections
+import dataclasses
 import hashlib
 import json
 import pathlib
@@ -15,9 +17,12 @@ from compliance_planner.ingestion import (
     extract_pdf_pages,
     segment_page_clauses,
 )
+from compliance_planner.ingestion.segmenter import starts_clause
 from compliance_planner.precedence import Manifest
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
+# A section title: a lettered, Roman-numeral, CHAPTER or PART line that is not a sentence.
+_HEADING_RE = re.compile(r"^(?:[A-H]\.|[IVX]{1,4}\.|CHAPTER\s+[IVXLC0-9]+|PART\s+[A-Z0-9IVX]+)\s+\S")
 _RRF_K = 60
 
 
@@ -28,6 +33,23 @@ class Chunk:
     page: int  # 1-based page in the source file
     section: str
     text: str
+    # A clause that runs over a page break is one passage: (index in text, page) where each later
+    # page begins. Empty for a passage on one page.
+    page_starts: tuple[tuple[int, int], ...] = ()
+    # Title of the section the passage belongs to; used for search only, never shown or quoted.
+    heading: str = ""
+
+    @property
+    def pages(self) -> list[int]:
+        return [self.page, *(p for _, p in self.page_starts)]
+
+    def page_at(self, index: int) -> int:
+        """Page of the character at `index` in text: where a quote starting there is printed."""
+        page = self.page
+        for start, p in self.page_starts:
+            if index >= start:
+                page = p
+        return page
 
 
 def _tokenize(text: str) -> list[str]:
@@ -35,8 +57,75 @@ def _tokenize(text: str) -> list[str]:
 
 
 def passage_text(chunk: Chunk, manifest: Manifest) -> str:
-    """Text that gets embedded/BM25-indexed for a chunk: document title + section + body."""
-    return f"{manifest.docs[chunk.doc].title} | {chunk.section}\n{chunk.text}"
+    """Text that gets embedded/BM25-indexed for a chunk: document title + section title + clause + body."""
+    heading = f"{chunk.heading} | " if chunk.heading else ""
+    return f"{manifest.docs[chunk.doc].title} | {heading}{chunk.section}\n{chunk.text}"
+
+
+def _headings(lines: list[str]) -> list[str | None]:
+    """For each line, the section title it starts, if it is one."""
+    out: list[str | None] = []
+    for i, line in enumerate(lines):
+        s = line.strip()
+        nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
+        is_title = (
+            _HEADING_RE.match(s) is not None
+            and len(s) < 100
+            and not s.endswith((".", ";", ","))
+            and not (nxt[:1].islower())  # a wrapped sentence continues in lower case
+        )
+        out.append(s.rstrip(":–- ") if is_title else None)
+    return out
+
+
+def _with_headings(chunks: list[Chunk]) -> list[Chunk]:
+    """Give each passage the section title in force where it starts (titles carry across pages)."""
+    out: list[Chunk] = []
+    current = ""
+    for c in chunks:
+        lines = [ln for ln in c.text.split("[TABLES]")[0].splitlines() if ln.strip()]
+        titles = _headings(lines)
+        start = titles[0] if titles and titles[0] else current
+        out.append(dataclasses.replace(c, heading=start))
+        for title in titles:
+            if title:
+                current = title
+    return out
+
+
+_SENTENCE_END = (".", ";", ":", "?")
+
+
+def _running_header(pages_lines: list[list[str]]) -> str | None:
+    """A first line printed on most pages of a document (e.g. the issuer's name), if any."""
+    firsts = collections.Counter(lines[0].strip() for lines in pages_lines if lines)
+    if not firsts:
+        return None
+    line, n = firsts.most_common(1)[0]
+    return line if n >= 3 and n >= len(pages_lines) / 2 else None
+
+
+def _join_page_breaks(chunks: list[Chunk], header: str | None) -> list[Chunk]:
+    """Join a clause cut by a page break into one passage that keeps both page numbers.
+
+    The last passage of a page continues on the next page when it does not end a sentence and
+    the next page's first line (after a running header) does not start a new clause.
+    """
+    out: list[Chunk] = []
+    for c in chunks:
+        prev = out[-1] if out else None
+        if prev is not None and prev.doc == c.doc and c.page == prev.pages[-1] + 1 and c.id.endswith(":c0"):
+            lines = [ln for ln in c.text.splitlines() if ln.strip()]
+            if lines and header and lines[0].strip() == header:
+                lines = lines[1:]
+            tail = prev.text.split("[TABLES]")[0].rstrip()
+            if lines and "[TABLES]" not in prev.text and not tail.endswith(_SENTENCE_END) and not starts_clause(lines[0]):
+                body = "\n".join(lines)
+                start = len(prev.text) + 1
+                out[-1] = dataclasses.replace(prev, text=f"{prev.text}\n{body}", page_starts=(*prev.page_starts, (start, c.page)))
+                continue
+        out.append(c)
+    return out
 
 
 def extract_chunks(docs_dir: pathlib.Path, manifest: Manifest) -> list[Chunk]:
@@ -45,11 +134,14 @@ def extract_chunks(docs_dir: pathlib.Path, manifest: Manifest) -> list[Chunk]:
     for file in sorted(manifest.docs):
         path = docs_dir / file
         pages = extract_pdf_pages(path) if path.suffix.lower() == ".pdf" else extract_docx_pages(path)
+        header = _running_header([[ln for ln in p.text.splitlines() if ln.strip()] for p in pages])
+        doc_chunks: list[Chunk] = []
         for page in pages:
             for c in segment_page_clauses(path.stem, page):
                 if c.is_deleted or c.is_toc or not c.text.strip():
                     continue
-                chunks.append(Chunk(id=c.clause_id, doc=file, page=c.page, section=c.section_ref, text=c.text))
+                doc_chunks.append(Chunk(id=c.clause_id, doc=file, page=c.page, section=c.section_ref, text=c.text))
+        chunks.extend(_with_headings(_join_page_breaks(doc_chunks, header)))
     return chunks
 
 
@@ -80,6 +172,11 @@ def build_index(
     return chunks
 
 
+def _chunk_from_json(row: dict) -> Chunk:
+    row["page_starts"] = tuple(tuple(x) for x in row.get("page_starts", ()))
+    return Chunk(**row)
+
+
 class Index:
     def __init__(self, chunks: list[Chunk], vectors: np.ndarray, embedder: ClauseEmbedder, manifest: Manifest) -> None:
         self.chunks = chunks
@@ -87,7 +184,7 @@ class Index:
         # Identifies the index contents, so cached answers never outlive a re-ingest.
         digest = hashlib.sha256()
         for c in chunks:
-            digest.update(f"{c.id}\x00{c.text}\x00".encode())
+            digest.update(f"{c.id}\x00{c.text}\x00{c.page_starts}\x00{c.heading}\x00".encode())
         self.fingerprint = digest.hexdigest()[:16]
         self._vectors = vectors
         self._embedder = embedder
@@ -105,7 +202,7 @@ class Index:
                 f"index built with {meta['embedding_model']} but embedder is {embedder.model_name}; re-run ingest"
             )
         with (index_dir / "chunks.jsonl").open(encoding="utf-8") as f:
-            chunks = [Chunk(**json.loads(line)) for line in f]
+            chunks = [_chunk_from_json(json.loads(line)) for line in f]
         vectors = np.load(index_dir / "embeddings.npy")
         return cls(chunks, vectors, embedder, manifest)
 

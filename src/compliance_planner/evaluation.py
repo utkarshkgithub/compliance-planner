@@ -82,7 +82,8 @@ def evidence_hits(s: Scenario, sources: list[Chunk]) -> list[bool | None]:
     """
     by_page: dict[tuple[str, int], list[str]] = {}
     for c in sources:
-        by_page.setdefault((c.doc, c.page), []).append(c.text)
+        for page in c.pages:  # a passage joined across a page break counts for each of its pages
+            by_page.setdefault((c.doc, page), []).append(c.text)
     text = {k: "\n".join(v) for k, v in by_page.items()}
     out: list[bool | None] = []
     for k in s.key_points:
@@ -122,7 +123,7 @@ async def evaluate_retrieval(planner: Planner, scenarios: list[Scenario], querie
     rows = []
     for s in scenarios:
         sources: list[Chunk] = await planner.select_sources(s.scenario, queries[s.id])
-        found = {(c.doc, c.page) for c in sources}
+        found = {(c.doc, page) for c in sources for page in c.pages}
         hits = _gold_hits(s.citations, found)
         evidence = evidence_hits(s, sources)
         scored_evidence = [e for e in evidence if e is not None]
@@ -336,7 +337,7 @@ async def evaluate_end_to_end(
             claims = [(p.step, p.citations) for p in r.plan] + [(f"{n.what} (not allowed)", n.citations) for n in r.not_allowed]
 
             dropped_claims = sum(1 for d in result.dropped if d["kind"] in {"plan_step", "not_allowed"})
-            moved_claims = sum(1 for d in result.dropped if d["kind"] == "moved_to_open_questions")
+            rejected_claims = sum(1 for d in result.dropped if d["kind"] == "claim_rejected")
             cited = {(c.document, c.page) for p in r.plan for c in p.citations} | {
                 (c.document, c.page) for n in r.not_allowed for c in n.citations
             }
@@ -364,9 +365,11 @@ async def evaluate_end_to_end(
                 "settled_raised_as_open": [q.question for q, bad in zip(r.open_questions, open_settled) if bad],
                 "boilerplate_open_questions": sum(is_boilerplate_open_question(q) for q in r.open_questions),
                 "citation_recall": sum(hits) / len(hits) if hits else None,
-                "draft_claims": len(claims) + dropped_claims + moved_claims,
+                "draft_claims": len(claims) + dropped_claims + rejected_claims,
                 "dropped_claims": dropped_claims,
-                "moved_claims": moved_claims,
+                "rejected_claims": rejected_claims,
+                "recited_claims": sum(1 for d in result.dropped if d["kind"] == "claim_recited"),
+                "questions_settled": sum(1 for d in result.dropped if d["kind"] == "question_settled"),
                 "label_repairs": sum(1 for d in result.dropped if d["kind"] == "label_repaired"),
                 "final_claims": len(claims),
                 "unsupported_final_claims": sum(1 for ok in supported if not ok),
@@ -441,7 +444,7 @@ async def evaluate_end_to_end(
             100
             * (
                 sum(r["dropped_claims"] for r in rows)
-                + sum(r["moved_claims"] for r in rows)
+                + sum(r["rejected_claims"] for r in rows)
                 + sum(r["unsupported_final_claims"] for r in rows)
             )
             / draft,
@@ -449,7 +452,9 @@ async def evaluate_end_to_end(
         )
         if draft
         else None,
-        "claims_moved_to_open_questions": sum(r["moved_claims"] for r in rows),
+        "claims_rejected_by_support_check": sum(r["rejected_claims"] for r in rows),
+        "claims_kept_with_a_new_citation": sum(r["recited_claims"] for r in rows),
+        "open_questions_settled_by_the_documents": sum(r["questions_settled"] for r in rows),
         "label_repairs": sum(r["label_repairs"] for r in rows),
         "citation_recall_pct": _pct([r["citation_recall"] for r in rows if r["citation_recall"] is not None]),
         "not_allowed_detection_pct": _pct([r["not_allowed_detected"] for r in rows if r["not_allowed_detected"] is not None]),

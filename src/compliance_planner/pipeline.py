@@ -29,15 +29,16 @@ from compliance_planner.schemas import (
     PlanStep,
     Usage,
 )
-from compliance_planner.verify import match_quote
+from compliance_planner.verify import locate_quote
 
 log = logging.getLogger(__name__)
 
 STEPS = ("decompose", "plan", "verify")
 
-PER_QUERY_K = 6
-MAX_SOURCES = 18
-CONTEXT_CHAR_BUDGET = 30_000  # ~8k tokens; leaves room for output in a 16k window
+PER_QUERY_K = 20  # results taken from each search query before they are fused
+SCENARIO_QUERY_WEIGHT = 2.0  # the scenario itself counts twice against each generated query
+MAX_SOURCES = 40  # upper bound on passages; the character budget below is what normally decides
+SOURCE_CHAR_BUDGET = 18_000  # text given to the draft model (~4.5k tokens)
 
 
 __all__ = ["BudgetExceeded", "Gateway", "ModelOutputError", "Planner", "PlanResult", "chains_for_steps"]
@@ -72,9 +73,15 @@ follow the prevailing one and say in "why" which document you relied on.
 4. plan: the concrete steps and conditions needed to do the scenario compliantly. Put first the \
 requirements that decide this scenario: who must register or be empanelled and with whom, \
 eligibility criteria, thresholds, deadlines, amounts and penalties, each with the exact numbers \
-and dates from the sources. Then add the other requirements in the sources that apply.
+and dates from the sources. Then add the other requirements in the sources that apply. Apply a rule \
+only to the actor it is written for (a client running its own algo, an algo provider, a broker); \
+when a newer source narrows an older one, follow the newer one.
 5. not_allowed: anything in the scenario the rules forbid, with the nearest allowed alternative.
-6. open_questions: points the sources do not settle, and why.
+6. open_questions: only a point that decides this scenario and that the sources leave open. In \
+why_unclear, say what the sources state on the point and what they leave out. Do not ask about forms, \
+fees, timelines, later circulars or other details the scenario did not ask for, and never ask about a \
+point that a source settles or that your plan states. If the sources settle the scenario, return an \
+empty list.
 
 Return only JSON with this shape:
 {"plan": [{"step": "...", "why": "...", "citations": [{"source": "S1", "quote": "..."}]}],
@@ -88,11 +95,27 @@ supports the claim: it must state it or directly imply it. Related-but-different
 claim that adds conditions, numbers or dates the quote does not contain, is not supported.
 Return only JSON: {"results": [{"id": 1, "supported": true}, ...]}"""
 
+RESOLVE_SYSTEM = """You check items from a compliance answer against passages of Indian SEBI and NSE \
+regulatory documents. Each numbered item is a CLAIM or a QUESTION and names the passages found for it.
+
+CLAIM: a requirement or prohibition the answer wants to state. It is settled only if one of its \
+passages states it or directly implies it. A passage on a related point does not count, and neither \
+does a claim with conditions, numbers or dates the passage does not contain.
+QUESTION: a point the answer says the documents leave open. It is settled only if one of its \
+passages directly answers it. A passage that only touches the topic does not count.
+
+For a settled item give the passage label, a quote of one sentence or less copied word for word from \
+that passage and, for a QUESTION, the answer in one sentence that states the rule with its numbers.
+Return only JSON: {"results": [{"id": 1, "settled": true, "source": "P2", "quote": "...", "answer": "..."}, \
+{"id": 2, "settled": false}]}"""
+
+RESOLVE_PASSAGES = 3  # passages searched for each rejected claim and each open question
+
 NO_SUPPORTED_PLAN = OpenQuestion(
     question="Can a compliant plan for this scenario be established from the documents?",
     why_unclear=(
-        "None of the drafted steps could be backed by text in the retrieved documents, so no plan is "
-        "given rather than an unsupported one."
+        "The passages found in the documents do not state a rule that settles this scenario, so no plan "
+        "is given rather than an unsupported one."
     ),
 )
 
@@ -104,6 +127,18 @@ class _Verdict(BaseModel):
 
 class _Verdicts(BaseModel):
     results: list[_Verdict]
+
+
+class _Resolution(BaseModel):
+    id: int
+    settled: bool
+    source: str = ""
+    quote: str = ""
+    answer: str = ""
+
+
+class _Resolutions(BaseModel):
+    results: list[_Resolution]
 
 
 @dataclass
@@ -143,11 +178,11 @@ class Planner:
         self.decompose_fingerprint = fingerprint({"prompt": DECOMPOSE_SYSTEM, "model": self.chains["decompose"][0]})
         self.config_fingerprint = fingerprint(
             {
-                "prompts": [DECOMPOSE_SYSTEM, PLAN_SYSTEM, SUPPORT_SYSTEM],
+                "prompts": [DECOMPOSE_SYSTEM, PLAN_SYSTEM, SUPPORT_SYSTEM, RESOLVE_SYSTEM],
                 "models": {
                     s: [[m.id, m.api, m.base_url, m.model, m.sampling(), m.extra_body] for m in gateway.chain(s)] for s in STEPS
                 },
-                "retrieval": [PER_QUERY_K, max_sources, CONTEXT_CHAR_BUDGET],
+                "retrieval": [PER_QUERY_K, SCENARIO_QUERY_WEIGHT, max_sources, SOURCE_CHAR_BUDGET],
                 "rerank": [reranker.cfg.model, reranker.cfg.base_url, reranker.cfg.pool_k] if self._reranker else None,
                 "index": getattr(index, "fingerprint", None),
                 "manifest": [manifest.as_of, hashlib.sha256(repr(sorted(manifest.docs.items())).encode()).hexdigest()],
@@ -187,7 +222,8 @@ class Planner:
             draft = await self._call_json("plan", PLAN_SYSTEM, user, DraftPlan, ledger, 6144)
 
             response, dropped = self._verify(draft, sources)
-            await self._check_support(response, dropped, ledger)
+            rejected = await self._check_support(response, dropped, ledger)
+            await self._resolve(response, rejected, dropped, ledger)
             self._name_relied_on(response)
             if not response.plan and not response.not_allowed:
                 response.open_questions.append(NO_SUPPORTED_PLAN)
@@ -251,38 +287,36 @@ class Planner:
             c = pool[i]
             if len(chosen) >= self._max_sources:
                 break
-            if used + len(c.text) > CONTEXT_CHAR_BUDGET:
+            if used + len(c.text) > SOURCE_CHAR_BUDGET:
                 continue
             chosen.append(c)
             used += len(c.text)
         return sorted(chosen, key=lambda c: self._manifest.uncertain(c.doc))
 
     def retrieve(self, queries: list[str]) -> list[Chunk]:
-        per_query = [self._index.search(q, self._allowed_docs, k=PER_QUERY_K) for q in queries]
-        hits: dict[str, Chunk] = {}
-        for rank in range(PER_QUERY_K):
-            for results in per_query:
-                if rank < len(results):
-                    hits.setdefault(results[rank].id, results[rank])
+        """Passages for the draft model: one ranking fused across all queries, filled to a text budget.
 
-        # For every source from an amended document, pull the closest passage of each amending
-        # document (if in force as of `manifest.as_of`) so the model sees both sides of the change.
-        picked: dict[str, Chunk] = {}
-        for c in hits.values():
-            picked.setdefault(c.id, c)
-            for a in self._manifest.docs[c.doc].amended_by:
-                if a.by not in self._allowed_docs:
-                    continue
-                qv = self._index.embed_query(c.text[:1000])
-                for extra in self._index.nearest_in_doc(a.by, qv, k=1):
-                    picked.setdefault(extra.id, extra)
-
-        # Documents of uncertain status fill remaining slots only after everything else.
-        ordered = sorted(picked.values(), key=lambda c: self._manifest.uncertain(c.doc))
+        Each query's top results add 1 / (60 + rank) to a passage's score (reciprocal-rank fusion),
+        so a passage several queries agree on ranks high even if no single query puts it first.
+        The first query is the scenario itself and counts more. Documents of uncertain status come
+        after everything else. Measured against per-query round-robin with fixed slots for amending
+        documents: the passages holding the answer's key facts reached the model more often at the
+        same amount of text.
+        """
+        score: dict[str, float] = {}
+        found: dict[str, Chunk] = {}
+        for qi, q in enumerate(queries):
+            weight = SCENARIO_QUERY_WEIGHT if qi == 0 else 1.0
+            for rank, c in enumerate(self._index.search(q, self._allowed_docs, k=PER_QUERY_K)):
+                score[c.id] = score.get(c.id, 0.0) + weight / (60 + rank + 1)
+                found[c.id] = c
+        ranked = sorted(found.values(), key=lambda c: (self._manifest.uncertain(c.doc), -score[c.id]))
         chosen: list[Chunk] = []
         used = 0
-        for c in ordered:
-            if len(chosen) >= self._max_sources or used + len(c.text) > CONTEXT_CHAR_BUDGET:
+        for c in ranked:
+            if len(chosen) >= self._max_sources:
+                break
+            if used + len(c.text) > SOURCE_CHAR_BUDGET:
                 continue
             chosen.append(c)
             used += len(c.text)
@@ -291,7 +325,8 @@ class Planner:
     def _format_sources(self, sources: list[Chunk]) -> str:
         blocks = []
         for i, c in enumerate(sources, start=1):
-            header = f"[S{i}] {c.doc}, page {c.page} | {self._manifest.annotation(c.doc)}"
+            pages = f"pages {c.page}-{c.pages[-1]}" if c.page_starts else f"page {c.page}"
+            header = f"[S{i}] {c.doc}, {pages} | {self._manifest.annotation(c.doc)}"
             blocks.append(f"{header}\n{c.text.strip()}")
         return "\n\n".join(blocks)
 
@@ -299,13 +334,13 @@ class Planner:
         by_label = {f"S{i}": c for i, c in enumerate(sources, start=1)}
         dropped: list[dict] = []
 
-        def locate(cit: DraftCitation) -> tuple[Chunk, str] | None:
+        def locate(cit: DraftCitation) -> tuple[Chunk, tuple[str, int]] | None:
             cited = by_label.get(cit.source.strip().strip("[]").upper())
-            if cited and (span := match_quote(cit.quote, cited.text)):
-                return cited, span
+            if cited and (hit := locate_quote(cit.quote, cited.text)):
+                return cited, hit
             # The quote may be real but attributed to the wrong label: repair it if exactly
             # one other source contains it (an ambiguous match is not guessed).
-            found = [(c, sp) for c in sources if c is not cited and (sp := match_quote(cit.quote, c.text))]
+            found = [(c, h) for c in sources if c is not cited and (h := locate_quote(cit.quote, c.text))]
             if len(found) == 1:
                 dropped.append({"kind": "label_repaired", "source": cit.source, "to": found[0][0].id})
                 return found[0]
@@ -316,7 +351,9 @@ class Planner:
             for cit in cits:
                 hit = locate(cit)
                 if hit:
-                    out.append(Citation(document=hit[0].doc, page=hit[0].page, quote=hit[1]))
+                    chunk, (span, at) = hit
+                    # The page is where the quoted text is printed (a passage may run over a page break).
+                    out.append(Citation(document=chunk.doc, page=chunk.page_at(at), quote=span))
                 else:
                     dropped.append({"kind": "citation", "source": cit.source, "quote": cit.quote})
             return out
@@ -356,18 +393,20 @@ class Planner:
             if note := notes(item.citations):
                 item.alternative = f"{item.alternative} {note}"
 
-    async def _check_support(self, response: PlanResponse, dropped: list[dict], ledger: RequestBudget) -> None:
+    async def _check_support(
+        self, response: PlanResponse, dropped: list[dict], ledger: RequestBudget
+    ) -> list[PlanStep | NotAllowed]:
         """Ask the verify model whether each surviving quote supports its claim.
 
-        Unsupported claims are not silently deleted: they become open questions, so the user sees
-        the point was raised but could not be backed. If the verifier itself fails to return a
-        usable verdict, claims are kept (the code check already guarantees the quotes are real).
+        Claims it rejects are taken out of the answer and returned, for `_resolve` to look for
+        better support. If the verifier itself fails to return a usable verdict, claims are kept
+        (the code check already guarantees the quotes are real).
         """
         claims = [(p.step, p.citations) for p in response.plan] + [
             (f"Not allowed: {n.what}", n.citations) for n in response.not_allowed
         ]
         if not claims:
-            return
+            return []
         text = "\n\n".join(
             f"{i}. CLAIM: {claim}\n   QUOTED: " + " | ".join(f'"{c.quote}" ({c.document}, p.{c.page})' for c in cits)
             for i, (claim, cits) in enumerate(claims, start=1)
@@ -376,32 +415,88 @@ class Planner:
             verdicts = await self._call_json("verify", SUPPORT_SYSTEM, text, _Verdicts, ledger, 2048)
         except (ModelOutputError, BudgetExceeded, LLMError) as exc:
             dropped.append({"kind": "support_check_failed", "reason": type(exc).__name__})
-            return
+            return []
         unsupported = {v.id for v in verdicts.results if not v.supported}
 
-        def move(claim: str, cits: list[Citation]) -> None:
-            where = "; ".join(f"{c.document} p.{c.page}" for c in cits)
-            response.open_questions.append(
-                OpenQuestion(
-                    question=f"Does this apply: {claim}?",
-                    why_unclear=f"The text cited for it ({where}) does not clearly state it, so it is not given as a confirmed step.",
-                )
-            )
-            dropped.append({"kind": "moved_to_open_questions", "claim": claim})
-
+        rejected: list[PlanStep | NotAllowed] = []
         kept_plan = []
         for i, p in enumerate(response.plan, start=1):
-            if i in unsupported:
-                move(p.step, p.citations)
-            else:
-                kept_plan.append(p)
+            (rejected if i in unsupported else kept_plan).append(p)
         kept_na = []
         for j, n in enumerate(response.not_allowed, start=len(response.plan) + 1):
-            if j in unsupported:
-                move(f"Not allowed: {n.what}", n.citations)
-            else:
-                kept_na.append(n)
+            (rejected if j in unsupported else kept_na).append(n)
         response.plan, response.not_allowed = kept_plan, kept_na
+        return rejected
+
+    async def _resolve(
+        self, response: PlanResponse, rejected: list[PlanStep | NotAllowed], dropped: list[dict], ledger: RequestBudget
+    ) -> None:
+        """Check rejected claims and drafted open questions against the documents themselves.
+
+        Code searches the index for each item and the verify model says whether a passage settles
+        it, with a quote that is then matched in code. A rejected claim comes back with the new
+        citation or is dropped; it is never shown as an open question. An open question the
+        documents answer becomes a cited step. Only questions no passage settles stay open.
+        """
+        response.open_questions = [q for q in response.open_questions if q.question.strip() and q.why_unclear.strip()]
+        items: list[PlanStep | NotAllowed | OpenQuestion] = [*rejected, *response.open_questions]
+        if not items:
+            return
+
+        def text_of(item: PlanStep | NotAllowed | OpenQuestion) -> str:
+            if isinstance(item, OpenQuestion):
+                return item.question
+            return item.step if isinstance(item, PlanStep) else f"Not allowed: {item.what}"
+
+        def search_all() -> list[list[Chunk]]:
+            return [self._index.search(text_of(item), self._allowed_docs, k=RESOLVE_PASSAGES) for item in items]
+
+        labelled: dict[str, tuple[str, Chunk]] = {}  # chunk id -> (label, chunk)
+        blocks = []
+        for n, (item, chunks) in enumerate(zip(items, await asyncio.to_thread(search_all)), start=1):
+            labels = [labelled.setdefault(c.id, (f"P{len(labelled) + 1}", c))[0] for c in chunks]
+            kind = "QUESTION" if isinstance(item, OpenQuestion) else "CLAIM"
+            blocks.append(f"{n}. {kind}: {text_of(item)}\n   PASSAGES: {', '.join(labels) or 'none'}")
+        passages = "\n\n".join(
+            f"[{label}] {c.doc}, {f'pages {c.page}-{c.pages[-1]}' if c.page_starts else f'page {c.page}'}"
+            f" | {self._manifest.annotation(c.doc)}\n{c.text.strip()}"
+            for label, c in labelled.values()
+        )
+        user = "ITEMS:\n" + "\n\n".join(blocks) + f"\n\nPASSAGES:\n{passages}"
+        try:
+            verdicts = {v.id: v for v in (await self._call_json("verify", RESOLVE_SYSTEM, user, _Resolutions, ledger, 2048)).results}
+        except (ModelOutputError, BudgetExceeded, LLMError) as exc:
+            dropped.append({"kind": "resolve_failed", "reason": type(exc).__name__})
+            verdicts = {}
+        by_label = {label: c for label, c in labelled.values()}
+
+        def citation(v: _Resolution | None) -> Citation | None:
+            if v is None or not v.settled:
+                return None
+            c = by_label.get(v.source.strip().strip("[]").upper())
+            if c is not None and (hit := locate_quote(v.quote, c.text)):
+                return Citation(document=c.doc, page=c.page_at(hit[1]), quote=hit[0])
+            return None
+
+        still_open: list[OpenQuestion] = []
+        for n, item in enumerate(items, start=1):
+            verdict = verdicts.get(n)
+            cit = citation(verdict)
+            if isinstance(item, OpenQuestion):
+                if cit is not None and verdict is not None and verdict.answer.strip():
+                    response.plan.append(
+                        PlanStep(step=verdict.answer.strip(), why=f"Settles a point first raised as open: {item.question}", citations=[cit])
+                    )
+                    dropped.append({"kind": "question_settled", "question": item.question})
+                else:
+                    still_open.append(item)
+            elif cit is not None:
+                item.citations = [cit]
+                (response.plan if isinstance(item, PlanStep) else response.not_allowed).append(item)
+                dropped.append({"kind": "claim_recited", "claim": text_of(item)})
+            else:
+                dropped.append({"kind": "claim_rejected", "claim": text_of(item)})
+        response.open_questions = still_open
 
     async def _call_json(
         self,

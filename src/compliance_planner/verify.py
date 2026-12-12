@@ -33,6 +33,50 @@ def _find_part(part: str, low: str, start: int) -> tuple[int, int] | None:
     return start + al.dest_start, start + al.dest_end
 
 
+def _flat_with_positions(text: str) -> tuple[str, list[int]]:
+    """`_flat(text)` plus, for every character of it, its index in `text`."""
+    chars: list[str] = []
+    positions: list[int] = []
+    pending_space = False
+    for i, ch in enumerate(text):
+        if ch.isspace():
+            pending_space = bool(chars)
+            continue
+        if pending_space:
+            chars.append(" ")
+            positions.append(i - 1)
+            pending_space = False
+        chars.append(ch.translate(_QUOTE_CHARS))
+        positions.append(i)
+    return "".join(chars), positions
+
+
+def locate_quote(quote: str, source_text: str) -> tuple[str, int] | None:
+    """Like `match_quote`, and also the index in source_text where the matched text starts."""
+    parts = [p.lower().strip(" .\"'") for p in _ELLIPSIS_RE.split(_flat(quote))]
+    parts = [p for p in parts if len(p) >= MIN_PART_CHARS]
+    if not parts or sum(len(p) for p in parts) < MIN_QUOTE_CHARS:
+        return None
+    flat, positions = _flat_with_positions(source_text)
+    low = flat.lower()
+
+    spans: list[str] = []
+    start: int | None = None
+    cursor = 0
+    for part in parts:
+        found = _find_part(part, low, cursor)
+        if found is None:
+            return None
+        a, b = found
+        span = flat[a:b]
+        lead = len(span) - len(span.lstrip())
+        if start is None:
+            start = positions[min(a + lead, len(positions) - 1)]
+        spans.append(span.strip())
+        cursor = b
+    return " … ".join(spans), start if start is not None else 0
+
+
 def match_quote(quote: str, source_text: str) -> str | None:
     """Return the verbatim text of source_text that the quote corresponds to, or None.
 
@@ -42,20 +86,5 @@ def match_quote(quote: str, source_text: str) -> str | None:
     copied from the source (parts joined by " … "), so the API never shows words the
     document does not contain.
     """
-    parts = [p.lower().strip(" .\"'") for p in _ELLIPSIS_RE.split(_flat(quote))]
-    parts = [p for p in parts if len(p) >= MIN_PART_CHARS]
-    if not parts or sum(len(p) for p in parts) < MIN_QUOTE_CHARS:
-        return None
-    flat = _flat(source_text)
-    low = flat.lower()
-
-    spans: list[str] = []
-    cursor = 0
-    for part in parts:
-        found = _find_part(part, low, cursor)
-        if found is None:
-            return None
-        a, b = found
-        spans.append(flat[a:b].strip())
-        cursor = b
-    return " … ".join(spans)
+    found = locate_quote(quote, source_text)
+    return found[0] if found else None

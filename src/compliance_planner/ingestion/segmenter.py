@@ -3,17 +3,29 @@ import re
 
 from compliance_planner.ingestion.types import ClauseNode, PageExtraction
 
+# A line that opens a clause. Every alternative ends at whitespace or the end of the line, not at a
+# word boundary: "1. Text" has no word boundary between the full stop and the space, so a pattern
+# ending in \b never matched plain numbered clauses and whole pages stayed in one passage.
 _SECTION_RE = re.compile(
     r"^(?:"
-    r"(?:Section|CHAPTER|Annexure|Reg(?:ulation)?\.?)\s+[A-Z0-9IVX]+(?:\.[0-9]+)*"
-    r"|[A-Z]\.\d+(?:\.\d+)*\.?"
-    r"|\d+(?:\.\d+){1,5}\.?"
+    r"(?:Section|CHAPTER|Annexure|Reg(?:ulation)?\.?)\s+[A-Z0-9IVX]+(?:\.[0-9]+)*\b"
+    r"|[A-Z]\.\d+(?:\.\d+)*\.?(?=\s|$)"  # A.1.2
+    r"|\d+(?:\.\d+){1,5}\.?(?=\s|$)"  # 8.1.12.
     r"|Q\d+\b"
-    r"|\([ivx]+\)"
-    r"|\d+\."
-    r")\b",
+    r"|\((?:[ivx]{1,5}|[a-z]{1,2}|\d{1,2})\)(?=\s)"  # (iv) (a) (2)
+    r"|(?:\d{1,2}|[a-z]|[ivx]{1,5})[.)](?=\s)"  # 1. A. a. ii. IV. a) 1)
+    r")",
     re.IGNORECASE,
 )
+_SENTENCE_END = (".", ";", ":")
+# A clause shorter than this stays with the one that follows it. 500 was measured best: shorter
+# passages carried less text per slot and reached fewer of the facts an answer needs.
+MIN_CLAUSE_CHARS = 500
+
+
+def starts_clause(line: str) -> bool:
+    """Whether a line opens a numbered or lettered clause."""
+    return bool(_SECTION_RE.match(line.strip()))
 
 
 def _format_table_markdown(table: list[list[str]]) -> str:
@@ -29,6 +41,8 @@ def segment_page_clauses(
     doc_id: str,
     page_ext: PageExtraction,
     max_chars: int = 1600,
+    min_chars: int = MIN_CLAUSE_CHARS,
+    min_lines: int = 0,
 ) -> list[ClauseNode]:
     if page_ext.is_deleted:
         return [
@@ -54,7 +68,7 @@ def segment_page_clauses(
     for ln in lines:
         match = _SECTION_RE.match(ln)
         cur_len = sum(len(x) + 1 for x in cur_lines)
-        if match and cur_lines and (cur_len >= 220 or len(cur_lines) >= 3):
+        if match and cur_lines and (cur_len >= min_chars or (min_lines and len(cur_lines) >= min_lines)):
             buckets.append((cur_ref, cur_lines))
             cur_ref = match.group(0).rstrip(".")
             cur_lines = [ln]
@@ -62,8 +76,15 @@ def segment_page_clauses(
             if match and not cur_lines:
                 cur_ref = match.group(0).rstrip(".")
             if cur_len + len(ln) > max_chars and cur_lines:
-                buckets.append((cur_ref, cur_lines))
-                cur_lines = [ln]
+                # Too long for one passage: cut after the last line that ends a sentence, so the
+                # passage does not stop in the middle of one (falling back to the line break).
+                cut = len(cur_lines)
+                for j in range(len(cur_lines) - 1, len(cur_lines) // 2 - 1, -1):
+                    if cur_lines[j].rstrip().endswith(_SENTENCE_END):
+                        cut = j + 1
+                        break
+                buckets.append((cur_ref, cur_lines[:cut]))
+                cur_lines = [*cur_lines[cut:], ln]
             else:
                 cur_lines.append(ln)
 

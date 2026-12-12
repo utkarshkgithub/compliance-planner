@@ -73,3 +73,77 @@ def test_docx_paragraph_split_by_a_page_break_keeps_each_half_on_its_page(tmp_pa
     assert [p.page for p in pages] == [1, 2]
     assert "responsible for data that is" in pages[0].text
     assert pages[1].text == "inaccurate or incomplete."
+
+
+def _page(text: str):
+    from compliance_planner.ingestion.types import PageExtraction
+
+    return PageExtraction(page=3, text=text, tables=[], ocr_patches=0, is_toc=False, is_deleted=False)
+
+
+def test_plain_numbered_and_lettered_clauses_start_new_passages() -> None:
+    filler = "The broker shall keep the control in force at all times and report on it to the exchange every quarter. " * 3
+    text = "\n".join(
+        [
+            f"B. Standards around APIs without registering algo {filler}",
+            f"1. Clients can use API connectivity only for automated trading. {filler}",
+            f"2. The Threshold Order Per Second (TOPS) is initially set at not exceeding 10 orders per second. {filler}",
+            f"(a) Orders below the threshold shall also be tagged as Algo. {filler}",
+            f"h. All Retail Algorithms should be hosted on brokers' servers. {filler}",
+            f"ii. surveillance on all algo orders. {filler}",
+            f"a) For the purpose of provision of algo trading through APIs. {filler}",
+            f"2 years of securities market experience is not a clause number. {filler}",
+        ]
+    )
+    clauses = segment_page_clauses("doc", _page(text), min_chars=200)
+    assert [c.section_ref for c in clauses] == ["B", "1", "2", "(a)", "h", "ii", "a)"]
+    assert "10 orders per second" in clauses[2].text and "tagged as Algo" not in clauses[2].text
+    assert clauses[-1].text.count("2 years of securities market experience") == 1  # stays with the clause before it
+    assert all(c.page == 3 for c in clauses)
+
+
+def test_short_clauses_stay_with_the_next_one_and_long_text_is_cut_at_a_sentence_end() -> None:
+    short = segment_page_clauses("doc", _page("1. TWAP\n2. VWAP\n3. A clause that is long enough to stand alone. " + "More text. " * 30))
+    assert len(short) == 1  # "1. TWAP" alone carries no meaning
+
+    lines = [f"Sentence number {i} runs on without a clause number and ends here." if i % 3 else f"Line {i} stops in the middle of a" for i in range(60)]
+    long = segment_page_clauses("doc", _page("\n".join(lines)), max_chars=600)
+    assert len(long) > 2
+    assert all(c.text.rstrip().endswith(".") for c in long[:-1])
+
+
+def test_clause_cut_by_a_page_break_is_one_passage_citing_the_page_of_each_quote() -> None:
+    from compliance_planner.index import Chunk, _join_page_breaks
+
+    header = "National Stock Exchange of India Limited"
+    p3_end = Chunk("d:p3:c1", "d.pdf", 3, "1", "1. If a client wishes to place orders at a speed exceeding the Threshold Order Per Second (OPS)")
+    p4_start = Chunk("d:p4:c0", "d.pdf", 4, "p4", f"{header}\ni.e. 10 OPS, they must register their algorithm with each Exchange.")
+    p4_next = Chunk("d:p4:c1", "d.pdf", 4, "2", "2. To register the algorithm, the client must provide the necessary details to the broker.")
+    p5_new_clause = Chunk("d:p5:c0", "d.pdf", 5, "3", "3. A new clause starts on this page.")
+    joined = _join_page_breaks([p3_end, p4_start, p4_next, p5_new_clause], header)
+
+    assert [c.id for c in joined] == ["d:p3:c1", "d:p4:c1", "d:p5:c0"]
+    merged = joined[0]
+    assert merged.pages == [3, 4] and header not in merged.text
+    assert merged.page_at(merged.text.index("exceeding")) == 3
+    assert merged.page_at(merged.text.index("10 OPS")) == 4
+
+    ended = Chunk("d:p3:c1", "d.pdf", 3, "1", "1. This clause ends on its own page.")
+    assert len(_join_page_breaks([ended, p4_start], header)) == 2  # a finished sentence is not joined
+
+
+def test_passages_carry_the_section_title_in_force_for_search() -> None:
+    from compliance_planner.index import Chunk, _with_headings
+
+    chunks = [
+        Chunk("d:p3:c0", "d.pdf", 3, "9", "9. An annexure may be specified.\nB. Standards around APIs without registering algo\n1. Clients can use API connectivity."),
+        Chunk("d:p3:c1", "d.pdf", 3, "2", "2. The Threshold Order Per Second (TOPS) is initially set at not exceeding 10 orders per second."),
+        Chunk("d:p4:c0", "d.pdf", 4, "C", "C. Standards for clients generated registered algos\n1. If a client wishes to exceed 10 OPS."),
+        Chunk("d:p4:c1", "d.pdf", 4, "I", "I. In exercise of the powers conferred by sub-section (1) of section 12\nof the Act, the Board hereby makes rules."),
+    ]
+    assert [c.heading for c in _with_headings(chunks)] == [
+        "",  # the title appears inside this passage, after its start
+        "B. Standards around APIs without registering algo",
+        "C. Standards for clients generated registered algos",
+        "C. Standards for clients generated registered algos",  # a wrapped sentence is not a title
+    ]

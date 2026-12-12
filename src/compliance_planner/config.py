@@ -75,7 +75,7 @@ class Settings:
     as_of_date: str | None = None  # optional ISO date override (YYYY-MM-DD) for document precedence
     history_db_path: pathlib.Path = pathlib.Path("data/history.db")  # answers saved from the web UI
     frontend_dir: pathlib.Path = pathlib.Path("frontend/dist")  # built web UI; served at / when present
-    max_sources: int = 18  # passages given to the draft model
+    max_sources: int = 40  # upper bound on passages given to the draft model; the text budget usually decides
     rerank_model: str = "jina-reranker-v3.5"  # "" turns the rerank step off
     rerank_base_url: str = "https://api.jina.ai/v1"
     rerank_api_key_env: str = "JINA_API_KEY"  # the step is skipped while this variable is unset
@@ -108,7 +108,7 @@ def load_settings() -> Settings:
         as_of_date=_env_date("AS_OF_DATE"),
         history_db_path=pathlib.Path(os.getenv("HISTORY_DB", "data/history.db")),
         frontend_dir=pathlib.Path(os.getenv("FRONTEND_DIR", "frontend/dist")),
-        max_sources=_env_int("MAX_SOURCES", "18"),
+        max_sources=_env_int("MAX_SOURCES", "40"),
         rerank_model=os.getenv("RERANK_MODEL", "jina-reranker-v3.5"),
         rerank_base_url=os.getenv("RERANK_BASE_URL", "https://api.jina.ai/v1"),
         rerank_api_key_env=os.getenv("RERANK_API_KEY_ENV", "JINA_API_KEY"),
