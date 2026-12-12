@@ -1,0 +1,9 @@
+# Cost baseline: the strongest model on every step. Same fallbacks as config/selected.yaml.
+steps:
+  understand: nemotron-ultra
+  draft: nemotron-ultra
+  verify: nemotron-ultra
+fallbacks:
+  understand: [nemotron-nano, gpt-oss-120b, qwen3.8-27b, gpt-oss-20b]
+  draft: [nemotron-nano, gpt-oss-120b, qwen3.8-27b, gpt-oss-20b]
+  verify: [nemotron-nano, qwen3.8-27b, gpt-oss-20b, gpt-oss-120b]
