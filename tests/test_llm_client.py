@@ -1,3 +1,4 @@
+import json
 import asyncio
 
 import httpx
@@ -243,3 +244,17 @@ def test_max_tokens_parameter_name_comes_from_config() -> None:
 
     _run(handler, _cfg("openai", max_tokens_param="max_completion_tokens"))
     assert "max_tokens" not in sent[0] and sent[0]["max_completion_tokens"] > 0
+
+
+def test_rate_limit_429_that_links_a_billing_page_is_still_a_rate_limit() -> None:
+    body = json.dumps({"error": {
+        "message": "Rate limit reached for model `qwen/qwen3.8-27b` on output tokens per minute (OTPM): Limit 1000, Used 967, "
+                   "Requested 100. Please try again in 4.02s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+        "type": "tokens", "code": "rate_limit_exceeded"}})
+    with pytest.raises(LLMRateLimited):
+        _run(lambda _r: httpx.Response(429, text=body, headers={"content-type": "application/json"}), _cfg("openai"))
+
+    quota = json.dumps({"error": {"message": "You exceeded your current quota", "type": "insufficient_quota", "code": "insufficient_quota"}})
+    with pytest.raises(LLMRequestError) as info:
+        _run(lambda _r: httpx.Response(429, text=quota, headers={"content-type": "application/json"}), _cfg("openai"))
+    assert not isinstance(info.value, LLMRateLimited)

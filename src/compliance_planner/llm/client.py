@@ -66,6 +66,29 @@ def extract_json_object(raw_text: str) -> dict | list:
         raise
 
 
+def _is_quota_refusal(resp: httpx.Response) -> bool:
+    """A 429 that waiting cannot fix (out of credit), as opposed to a rate limit.
+
+    The error code decides when the provider sends one: a rate-limit reply may still mention
+    billing (Groq links its upgrade page in every rate-limit message). Only without a code is
+    the message text searched.
+    """
+    try:
+        error = resp.json().get("error")
+    except ValueError:
+        error = None
+    if isinstance(error, dict):
+        code = f"{error.get('code') or ''} {error.get('type') or ''}".lower()
+        if "rate_limit" in code or "rate limit" in code:
+            return False
+        if "insufficient_quota" in code or "billing" in code:
+            return True
+        message = str(error.get("message") or "").lower()
+        if "rate limit" in message:
+            return False
+    return any(marker in resp.text.lower() for marker in _QUOTA_MARKERS)
+
+
 def _retry_after(resp: httpx.Response) -> float | None:
     value = resp.headers.get("retry-after")
     try:
@@ -116,7 +139,7 @@ class LLMClient:
         if resp.status_code == 429:
             # Some providers also use 429 for "out of credit / spend limit reached". Waiting will not
             # fix that, so it is a rejection (no retry; the gateway falls back to the next model).
-            if any(marker in resp.text.lower() for marker in _QUOTA_MARKERS):
+            if _is_quota_refusal(resp):
                 log.warning("%s: quota/billing refusal: %s", cfg.id, resp.text[:300])
                 raise LLMRequestError(f"{cfg.id}: provider refused for quota or billing")
             raise LLMRateLimited(f"{cfg.id}: rate limited by provider", _retry_after(resp))
