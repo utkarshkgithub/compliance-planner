@@ -109,15 +109,20 @@ Return only JSON with this shape:
  "open_questions": [{"question": "...", "why_unclear": "..."}]}"""
 
 
-SUPPORT_SYSTEM = """You check a compliance answer against its sources. For each numbered claim you \
-get the claim and the exact text quoted from the cited document (with document, page, and optional \
-section heading). Decide whether the quoted text supports the claim: it must state it or directly \
-imply it for the same actor and section. A claim that contrasts the rule with what the scenario \
-proposes is supported when the rule itself comes from the quote.
-Reject (supported=false) when the quote is on a different topic, applies a rule to a different \
-actor or section than it is written for, relies on a superseded document, infers a fee, \
-prohibition, permission or consequence from silence, or adds numbers, dates or time limits the \
-quote does not state.
+SUPPORT_SYSTEM = """You check a compliance answer against its sources. You get the SCENARIO and, \
+for each numbered claim, the claim and the exact text quoted from the cited document (with document, \
+page, section heading, and the surrounding passage text). Decide whether the quoted text supports \
+the claim: it must state it or directly imply it.
+First identify who the claim is about (which party in the scenario) and who the quoted rule is \
+written for, using the section heading and surrounding text. They must be the same kind of party: \
+a rule written for one kind of entity (for example a client who writes its own algo) does not \
+support a claim about another (for example the users of a provider's product, or the provider). \
+A claim that contrasts the rule with what the scenario proposes is supported when the rule itself \
+comes from the quote.
+Reject (supported=false) when the quote is on a different topic, is written for a different party \
+or section than the claim is about, relies on a superseded document, infers a fee, prohibition, \
+permission or consequence from silence, or adds numbers, dates or time limits the quote does not \
+state.
 Return only JSON: {"results": [{"id": 1, "supported": true}, ...]}"""
 
 RESOLVE_SYSTEM = """You check open questions from a compliance answer against passages of Indian \
@@ -133,6 +138,19 @@ For a settled question give the passage label, a quote of one sentence or less c
 from that passage body, and a one-sentence answer stating only what that quote supports.
 Return only JSON: {"results": [{"id": 1, "settled": true, "source": "P2", "quote": "...", "answer": "..."}, \
 {"id": 2, "settled": false}]}"""
+
+CONTEXT_CHARS = 300  # passage text shown on each side of a quote to the support check
+
+
+def _context_around(quote: str, text: str) -> str:
+    """The passage text around a quote, so the checker can see whom the quoted rule addresses."""
+    hit = locate_quote(quote, text)
+    if hit is None:
+        return ""
+    start = max(0, hit[1] - CONTEXT_CHARS)
+    end = min(len(text), hit[1] + len(hit[0]) + CONTEXT_CHARS)
+    return " ".join(text[start:end].split())
+
 
 RESOLVE_PASSAGES = 6  # passages searched for each open question
 
@@ -457,9 +475,11 @@ class Planner:
             for c in cits:
                 ch = self._chunk_for_citation(c, sources)
                 sec = f", section: {ch.heading}" if ch is not None and ch.heading else ""
-                c_refs.append(f'"{c.quote}" ({c.document}, p.{c.page}{sec})')
-            claim_lines.append(f"{i}. CLAIM: {claim}\n   QUOTED: " + " | ".join(c_refs))
-        text = "\n\n".join(claim_lines)
+                around = _context_around(c.quote, ch.text) if ch is not None else ""
+                ctx = f"\n      surrounding text: {around}" if around else ""
+                c_refs.append(f'"{c.quote}" ({c.document}, p.{c.page}{sec}){ctx}')
+            claim_lines.append(f"{i}. CLAIM: {claim}\n   QUOTED: " + "\n   QUOTED: ".join(c_refs))
+        text = (f"SCENARIO: {scenario}\n\n" if scenario else "") + "\n\n".join(claim_lines)
 
         try:
             verdicts = await self._call_json("verify", SUPPORT_SYSTEM, text, _Verdicts, ledger, 2048)

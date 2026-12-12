@@ -325,3 +325,21 @@ def test_section_heading_is_shown_in_draft_and_support_headers() -> None:
     asyncio.run(planner.run("Check heading header.", 1.0))
     assert "section: Section 12: Empanelment of Vendors" in llm.prompts[1]
     assert "section: Section 12: Empanelment of Vendors" in llm.prompts[2]
+
+
+def test_support_check_sees_the_scenario_and_the_text_around_each_quote() -> None:
+    text = "A. Standards for clients who write their own algos\n1. Clients must provide a static IP to the broker before trading."
+    chunk = Chunk("03:p2:c0", CRITERIA, 2, "A", text)
+
+    class OneChunkIndex(FakeIndex):
+        def search(self, query, allowed_docs, k=8, pool=50):
+            return [chunk]
+
+    draft = _draft("Each user of the app must provide a static IP", "S1", "Clients must provide a static IP to the broker")
+    llm = FakeLLM(['{"queries": ["q"]}', draft, '{"results": [{"id": 1, "supported": false}]}'])
+    planner = Planner(OneChunkIndex(), MANIFEST, _gateway(llm))  # type: ignore[arg-type]
+    result = asyncio.run(planner.run("A fintech app offers algos to its users through a broker.", 1.0))
+    support_prompt = llm.prompts[2]
+    assert support_prompt.startswith("SCENARIO: A fintech app offers algos")
+    assert "surrounding text: A. Standards for clients who write their own algos" in support_prompt
+    assert result.response.plan == []
