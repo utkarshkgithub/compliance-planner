@@ -21,8 +21,17 @@ from compliance_planner.ingestion.segmenter import starts_clause
 from compliance_planner.precedence import Manifest
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
-# A section title: a lettered, Roman-numeral, CHAPTER or PART line that is not a sentence.
-_HEADING_RE = re.compile(r"^(?:[A-H]\.|[IVX]{1,4}\.|CHAPTER\s+[IVXLC0-9]+|PART\s+[A-Z0-9IVX]+)\s+\S")
+# A section title: lettered, Roman-numeral, CHAPTER/PART, "Section N:", or numbered section title.
+_HEADING_RE = re.compile(
+    r"^(?:[A-H]\.|[IVX]{1,4}\.|CHAPTER\s+[IVXLC0-9]+|PART\s+[A-Z0-9IVX]+|Section\s+\d+(?:\.\d+)*[:\-–]?)\s+\S"
+)
+_NUM_HEADING_RE = re.compile(r"^(\d{1,2}(?:\.\d{1,2})?)\.\s+([A-Z]\S.*)$")
+_NUM_ONLY_RE = re.compile(r"^(\d{1,2}(?:\.\d{1,2})?)\.$")
+_NON_TITLE_RE = re.compile(
+    r"\b(?:shall|must|will|may|is|are|was|were|has|have|had|can|could|should|would|does|do|did|"
+    r"wishes|desirous|receives|exceeding|requires|required|mandated)\b",
+    re.IGNORECASE,
+)
 _RRF_K = 60
 
 
@@ -68,13 +77,34 @@ def _headings(lines: list[str]) -> list[str | None]:
     for i, line in enumerate(lines):
         s = line.strip()
         nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
-        is_title = (
+        if (
             _HEADING_RE.match(s) is not None
             and len(s) < 100
             and not s.endswith((".", ";", ","))
-            and not (nxt[:1].islower())  # a wrapped sentence continues in lower case
-        )
-        out.append(s.rstrip(":–- ") if is_title else None)
+            and not nxt[:1].islower()  # a wrapped sentence continues in lower case
+        ):
+            out.append(s.rstrip(":–- "))
+        elif _NUM_ONLY_RE.match(s) and nxt and nxt[0].isupper():
+            # PDFs like 05_NSE often put "4." on its own line before "Chronology to be followed..."
+            title_part = re.split(r"\s[-–]\s+(?:As per|For )", nxt)[0].strip()
+            if (
+                len(title_part) < 95
+                and not title_part.endswith((".", ";", ","))
+                and not _NON_TITLE_RE.search(title_part)
+            ):
+                out.append(f"{s} {title_part}".rstrip(":–- "))
+            else:
+                out.append(None)
+        elif (
+            (m := _NUM_HEADING_RE.match(s)) is not None
+            and len(s) < 95
+            and not s.endswith((".", ";", ","))
+            and not nxt[:1].islower()
+            and (s.endswith(":") or not _NON_TITLE_RE.search(m.group(2)))
+        ):
+            out.append(s.rstrip(":–- "))
+        else:
+            out.append(None)
     return out
 
 
@@ -211,17 +241,69 @@ class Index:
         norm = float(np.linalg.norm(v))
         return v / norm if norm > 0 else v
 
-    def search(self, query: str, allowed_docs: set[str], k: int = 8, pool: int = 50) -> list[Chunk]:
-        """Hybrid search restricted to allowed_docs; BM25 and vector rankings fused with RRF."""
+    def catalog(self, manifest: Manifest) -> str:
+        """Compact summary of in-force documents and major sections for query generation."""
+        sections_by_doc: dict[str, list[str]] = collections.defaultdict(list)
+        seen: dict[str, set[str]] = collections.defaultdict(set)
+
+        def add_heading(doc: str, raw: str) -> None:
+            h = raw.strip()
+            if not h or len(h) > 85:
+                return
+            if re.search(r"(?:circular\s+no\.|dated\s+\w+\s+\d+|check$)", h, re.I):
+                return
+            if re.search(r"\b(?:by|of|who|to|and|the|for|in|with|from|as|a|an|shall|must|may|will|is|are)$", h, re.I):
+                return
+            is_major = bool(
+                re.match(r"^(?:Section\s+\d+:|CHAPTER\s+[IVX]+|[A-H]\.\s+[A-Z]|[IVX]{1,4}\.\s+[A-Z])", h)
+                or (re.match(r"^\d{1,2}\.\s+[A-Z]", h) and not re.match(r"^\d+\.\d+", h))
+            )
+            if not is_major:
+                return
+            short = re.split(r"\s[-–]\s", h)[0].rstrip(":–- ")[:48].strip()
+            if short and short not in seen[doc]:
+                seen[doc].add(short)
+                sections_by_doc[doc].append(short)
+
+        for c in self.chunks:
+            if not manifest.in_force(c.doc):
+                continue
+            if c.heading:
+                add_heading(c.doc, c.heading)
+            for ln in c.text.split("[TABLES]")[0].splitlines():
+                add_heading(c.doc, ln)
+
+        lines = []
+        for f in sorted(manifest.docs):
+            if not manifest.in_force(f):
+                continue
+            d = manifest.docs[f]
+            picked = sections_by_doc[f][:8]
+            sec = f" ({'; '.join(picked)})" if picked else ""
+            lines.append(f"- {d.issuer} {d.date}: {d.title[:58]}{sec}")
+        return "\n".join(lines)
+
+    def search(self, query: str, allowed_docs: set[str], k: int = 8, pool: int = 200) -> list[Chunk]:
+        """Hybrid search restricted to allowed_docs; normalized BM25 and cosine similarity fused."""
         mask = np.array([c.doc in allowed_docs for c in self.chunks])
+        if not mask.any():
+            return []
         bm25 = np.where(mask, self._bm25.get_scores(_tokenize(query)), -np.inf)
         cos = np.where(mask, self._vectors @ self.embed_query(query), -np.inf)
 
+        b_top = np.argsort(-bm25)[:pool]
+        c_top = np.argsort(-cos)[:pool]
+        b_max = max(float(bm25[b_top[0]]), 1e-6) if np.isfinite(bm25[b_top[0]]) else 1.0
+        c_valid = [int(i) for i in c_top if np.isfinite(cos[i])]
+        c_min = float(cos[c_valid[-1]]) if c_valid else 0.0
+        c_rng = max((float(cos[c_valid[0]]) - c_min) if c_valid else 1.0, 1e-6)
+
         fused: dict[int, float] = {}
-        for scores in (bm25, cos):
-            for rank, i in enumerate(np.argsort(-scores)[:pool]):
-                if np.isfinite(scores[i]):
-                    fused[int(i)] = fused.get(int(i), 0.0) + 1.0 / (_RRF_K + rank + 1)
+        for i in b_top:
+            if np.isfinite(bm25[i]) and bm25[i] > 0:
+                fused[int(i)] = fused.get(int(i), 0.0) + 0.45 * (float(bm25[i]) / b_max)
+        for i in c_valid:
+            fused[i] = fused.get(i, 0.0) + 0.55 * ((float(cos[i]) - c_min) / c_rng)
         top = sorted(fused, key=fused.__getitem__, reverse=True)[:k]
         return [self.chunks[i] for i in top]
 

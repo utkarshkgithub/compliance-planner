@@ -147,3 +147,49 @@ def test_passages_carry_the_section_title_in_force_for_search() -> None:
         "C. Standards for clients generated registered algos",
         "C. Standards for clients generated registered algos",  # a wrapped sentence is not a title
     ]
+
+
+def test_pdf_01_footnotes_and_page_footers_are_stripped() -> None:
+    from compliance_planner.index import _join_page_breaks, _running_header, Chunk
+
+    pages = extract_pdf_pages(DOCS_DIR / "01_SEBI_2025-02-04_Retail-Algo-Framework.pdf")
+    for p in pages:
+        assert f"Page {p.page} of 6" not in p.text
+    assert "A secure authorization framework" not in pages[2].text
+    assert "Execution Algos or White Box Algos are automated" not in pages[4].text
+
+    hdr = _running_header([[ln for ln in p.text.splitlines() if ln.strip()] for p in pages])
+    raw = [Chunk(c.clause_id, "01.pdf", c.page, c.section_ref, c.text) for p in pages for c in segment_page_clauses("01", p) if not c.is_deleted and not c.is_toc and c.text.strip()]
+    joined = _join_page_breaks(raw, hdr)
+    joined_text = "\n".join(c.text for c in joined)
+    assert "place algo orders with Brokers through API, shall require to be empaneled with Exchanges" in " ".join(joined_text.split())
+    assert "maintain a detailed research report for the new algo" in " ".join(joined_text.split())
+
+
+def test_numbered_and_section_headings_are_captured_for_search() -> None:
+    from compliance_planner.index import Chunk, _with_headings
+
+    chunks = [
+        Chunk("05:p4:c0", "05.pdf", 4, "4", "4.\nChronology to be followed for registration of an Algo:\n4.1.\nEmpanelment of Vendor"),
+        Chunk("05:p4:c1", "05.pdf", 4, "4.1.1", "4.1.1. Already Empanelled Vendor of Exchange - Empanelment not required"),
+        Chunk("11:p64:c0", "11.pdf", 64, "15", "Section 15: Empanelment of Algo Provider\n15.1. Procedure for empanelment"),
+        Chunk("11:p64:c1", "11.pdf", 64, "15.1.1", "15.1.1. The Algo Provider shall make an application."),
+    ]
+    assert [c.heading for c in _with_headings(chunks)] == [
+        "4. Chronology to be followed for registration of an Algo",
+        "4.1. Empanelment of Vendor",
+        "Section 15: Empanelment of Algo Provider",
+        "15.1. Procedure for empanelment",
+    ]
+
+
+def test_oversized_tables_are_emitted_as_separate_bounded_chunks() -> None:
+    from compliance_planner.ingestion.types import PageExtraction
+
+    long_rows = [[f"ColA_{i}", f"ColB_{i}_" + ("x" * 60)] for i in range(30)]
+    page = PageExtraction(page=2, text="2.2. Summary of categories.\nAll brokers shall classify orders as follows.", tables=[long_rows], ocr_patches=0, is_toc=False, is_deleted=False)
+    clauses = segment_page_clauses("doc", page, max_chars=800)
+    assert len(clauses) >= 3
+    assert "[TABLES]" not in clauses[0].text
+    assert all(len(c.text) <= 900 for c in clauses)
+    assert clauses[1].text.startswith("[TABLES]\nColA_0 | ColB_0_") and clauses[2].text.startswith("[TABLES]\nColA_0 | ColB_0_")

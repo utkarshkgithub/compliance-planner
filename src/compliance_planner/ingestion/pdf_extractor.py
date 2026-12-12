@@ -10,6 +10,7 @@ from compliance_planner.ingestion.types import PageExtraction
 
 _TOC_DOT_RE = re.compile(r"(?:\.{4,}|…{2,})\s*\d+\s*$")
 _MULTI_SPACE_RE = re.compile(r" {2,}")
+_PAGE_FURNITURE_RE = re.compile(r"^(?:page\s+\d+\s+of\s+\d+|\d{1,3}|non-confidential)$", re.IGNORECASE)
 
 # Footnote zone: the run of lines that ends a page, all set in a font at least this many points
 # smaller than the document's body text and all in the lower part of the page. In consolidated
@@ -90,9 +91,11 @@ def _extract_single_pdf_page(page: pymupdf.Page, page_no: int, body_size: float 
                 bbox = line["bbox"]
                 sized.append((bbox[1], bbox[0], _line_size(line), text_line))
 
+    sized.sort(key=lambda it: (round(it[0], 1), it[1]))
+    height = page.rect.height or 1.0
+    while sized and sized[-1][0] / height >= 0.85 and _PAGE_FURNITURE_RE.match(sized[-1][3]):
+        sized.pop()
     if body_size:
-        sized.sort(key=lambda it: (round(it[0], 1), it[1]))
-        height = page.rect.height or 1.0
         cut = footnote_start([(top / height, size) for top, _, size, _ in sized], body_size)
         sized = sized[:cut]
     items.extend((top, left, text) for top, left, _, text in sized)

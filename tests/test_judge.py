@@ -89,3 +89,30 @@ def test_forbidden_statements_are_judged_separately_from_key_points():
     coverage = [u for s, u in seen if "grade an answer" in s and "must not make" not in s]
     forbidden = [u for s, u in seen if "must not make" in s]
     assert "No registration is needed" not in coverage[0] and "No registration is needed" in forbidden[0]
+
+
+def test_judge_retries_transient_llm_error(monkeypatch):
+    import asyncio
+
+    from compliance_planner import evaluation as ev
+    from compliance_planner.llm import LLMProviderError, LLMResponse, ModelConfig
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr(ev.asyncio, "sleep", no_sleep)
+
+    class FlakyLLM:
+        def __init__(self):
+            self.calls = 0
+
+        async def complete(self, cfg, system, user, max_tokens=2048):
+            self.calls += 1
+            if self.calls == 1:
+                raise LLMProviderError("nemotron-super: provider error 502")
+            return LLMResponse('{"results": [{"id": 1, "covered": true}]}', 10, 10, cfg.id, 0.0, 1)
+
+    judge = ModelConfig("judge", "openai", "http://x/v1", "", "judge", 1.0, 1.0, 600, 1_000_000)
+    flaky = FlakyLLM()
+    verdicts, _ = asyncio.run(ev._judge(flaky, judge, "sys", "usr", 1, "covered"))
+    assert verdicts == [True] and flaky.calls == 2

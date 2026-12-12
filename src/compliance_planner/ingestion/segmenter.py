@@ -28,13 +28,30 @@ def starts_clause(line: str) -> bool:
     return bool(_SECTION_RE.match(line.strip()))
 
 
-def _format_table_markdown(table: list[list[str]]) -> str:
+def _format_table_markdown(table: list[list[str]], max_chars: int = 1600) -> list[str]:
+    """Format one table as markdown chunk(s), repeating the header when an oversized table is split."""
     if not table:
-        return ""
+        return []
     header = " | ".join(table[0])
     sep = " | ".join("---" for _ in table[0])
     rows = [" | ".join(row) for row in table[1:]]
-    return "\n".join([header, sep, *rows])
+    if not rows:
+        return [f"{header}\n{sep}"]
+    chunks: list[str] = []
+    prefix = f"{header}\n{sep}"
+    cur_rows: list[str] = []
+    cur_len = len(prefix)
+    for row in rows:
+        if cur_rows and cur_len + 1 + len(row) > max_chars:
+            chunks.append("\n".join([prefix, *cur_rows]))
+            cur_rows = [row]
+            cur_len = len(prefix) + 1 + len(row)
+        else:
+            cur_rows.append(row)
+            cur_len += 1 + len(row)
+    if cur_rows:
+        chunks.append("\n".join([prefix, *cur_rows]))
+    return chunks
 
 
 def segment_page_clauses(
@@ -95,17 +112,21 @@ def segment_page_clauses(
         buckets.append((f"p{page_ext.page}", [page_ext.text.strip()]))
 
     tables_json = json.dumps(page_ext.tables, ensure_ascii=False)
-    table_suffix = ""
+    table_blocks: list[str] = []
     if page_ext.tables and not page_ext.is_toc:
-        formatted = "\n\n".join(_format_table_markdown(t) for t in page_ext.tables)
-        if formatted:
-            table_suffix = f"\n\n[TABLES]\n{formatted}"
+        for t in page_ext.tables:
+            table_blocks.extend(_format_table_markdown(t, max_chars=max_chars))
 
     nodes: list[ClauseNode] = []
     for idx, (sec_ref, chunk_lines) in enumerate(buckets):
         body = "\n".join(chunk_lines)
-        if idx == len(buckets) - 1 and table_suffix:
-            body = f"{body}{table_suffix}"
+        attach_inline = (
+            idx == len(buckets) - 1
+            and len(table_blocks) == 1
+            and len(body) + len(f"\n\n[TABLES]\n{table_blocks[0]}") <= max_chars
+        )
+        if attach_inline:
+            body = f"{body}\n\n[TABLES]\n{table_blocks[0]}"
         nodes.append(
             ClauseNode(
                 clause_id=f"{doc_id}:p{page_ext.page}:c{idx}",
@@ -114,10 +135,28 @@ def segment_page_clauses(
                 seq=idx,
                 section_ref=sec_ref,
                 text=body,
-                tables_json=tables_json if idx == len(buckets) - 1 else "[]",
+                tables_json=tables_json if attach_inline else "[]",
                 ocr_patches=page_ext.ocr_patches if idx == 0 else 0,
                 is_toc=page_ext.is_toc,
                 is_deleted=False,
             )
         )
+    if table_blocks and not (len(table_blocks) == 1 and nodes and "[TABLES]" in nodes[-1].text):
+        last_ref = buckets[-1][0]
+        for t_idx, block in enumerate(table_blocks):
+            seq = len(nodes)
+            nodes.append(
+                ClauseNode(
+                    clause_id=f"{doc_id}:p{page_ext.page}:c{seq}",
+                    doc_id=doc_id,
+                    page=page_ext.page,
+                    seq=seq,
+                    section_ref=last_ref,
+                    text=f"[TABLES]\n{block}",
+                    tables_json=tables_json if t_idx == 0 else "[]",
+                    ocr_patches=0,
+                    is_toc=page_ext.is_toc,
+                    is_deleted=False,
+                )
+            )
     return nodes

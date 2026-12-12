@@ -19,7 +19,7 @@ import statistics
 from pydantic import BaseModel
 
 from compliance_planner.index import Chunk
-from compliance_planner.llm import LLMClient, ModelConfig, extract_json_object
+from compliance_planner.llm import LLMClient, LLMError, ModelConfig, extract_json_object
 from compliance_planner.llm.budget import BudgetExceeded, CostMeter, RequestBudget
 from compliance_planner.pipeline import Planner, PlanResult
 from compliance_planner.precedence import Manifest
@@ -220,7 +220,8 @@ async def _judge(
     text = ""
     judge_budget = RequestBudget(cap_usd=float("inf"))
     spent = 0.0
-    for _ in range(3):
+    json_tries = 0
+    for net_try in range(4):
         res = None
         if meter is not None:
             est_in = (len(system) + len(user)) // 3 + 64
@@ -228,6 +229,13 @@ async def _judge(
         try:
             retry = "" if not text else "\n\nYour previous reply was not valid JSON with a verdict for every item. Return only the JSON."
             resp = await llm.complete(judge, system, user + retry, max_tokens=4096)
+        except LLMError:
+            if meter is not None and res is not None:
+                await meter.settle(judge_budget, res, 0.0)
+            if net_try == 3:
+                raise
+            await asyncio.sleep(1.5 * (net_try + 1))
+            continue
         except BaseException:
             if meter is not None and res is not None:
                 await meter.settle(judge_budget, res, 0.0)
@@ -242,6 +250,9 @@ async def _judge(
                 return [verdicts[i] for i in range(1, n + 1)], spent
         except (ValueError, KeyError, TypeError):
             pass
+        json_tries += 1
+        if json_tries >= 3:
+            break
     raise RuntimeError(f"judge {judge.id} did not return a verdict for all {n} items; last output: {text[:300]!r}")
 
 

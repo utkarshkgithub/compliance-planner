@@ -16,7 +16,7 @@ models:
     price_per_million_tokens: {input: 0.05, output: 0.20}
     limits: {requests_per_minute: 15, tokens_per_minute: 400000}
     timeout_s: 180
-    sampling: {temperature: 0.6, top_p: 0.95}
+    sampling: {temperature: 0.2, top_p: 0.95, seed: 42}
     extra_body: {chat_template_kwargs: {enable_thinking: false}}
 
   - id: gpt-oss-20b
@@ -47,7 +47,7 @@ models:
     price_per_million_tokens: {input: 0.50, output: 2.50}
     limits: {requests_per_minute: 6, tokens_per_minute: 400000}
     timeout_s: 300
-    sampling: {temperature: 0.6, top_p: 0.95}
+    sampling: {temperature: 0.2, top_p: 0.95, seed: 42}
     extra_body: {chat_template_kwargs: {enable_thinking: false}}
 
   - id: qwen3.8-27b
@@ -58,7 +58,7 @@ models:
     price_per_million_tokens: {input: 0.80, output: 4.00}
     limits: {requests_per_minute: 30, tokens_per_minute: 8000}
     timeout_s: 180
-    sampling: {temperature: 0.6, top_p: 0.95}
+    sampling: {temperature: 0.2, top_p: 0.95, seed: 42}
 
   - id: nemotron-super
     api: openai

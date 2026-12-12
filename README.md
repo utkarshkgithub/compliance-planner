@@ -62,6 +62,8 @@ All 29 scenarios, the same models (Qwen3.8-27B to understand, Nemotron Ultra to 
 
 Quality is accuracy × (1 − hallucination rate). The target was 0.80.
 
+**Pre-registered pass rule for the frozen evaluation:** Before starting the frozen confirmation runs, the acceptance criterion is fixed in advance as: mean Quality ≥ 0.80 across 5 full runs on all 29 scenarios in `eval/scenarios.jsonl` (judged by `nemotron-super`), with no exclusions or reruns except for provider/network errors, zero settled points raised as open questions in `s01–s03`, and complete coverage of the four required facts across `s01–s03` without forbidden assertions; compared on the exact same frozen commit, index, and judge against 3 full single-model runs of `nemotron-ultra`.
+
 ## Choices we made
 
 Each row is a question we tested, on the 24 tuning scenarios unless noted, with the same judge. Identical runs differ by 0.05 to 0.08, so smaller differences are not treated as real.

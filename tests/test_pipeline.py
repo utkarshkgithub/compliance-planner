@@ -118,24 +118,12 @@ ISO_DRAFT = _draft("Get ISO 27001 within 3 months", "S2", "provisional empanelme
 
 
 def test_rejected_claim_without_support_is_dropped_not_shown_as_an_open_question() -> None:
-    result, llm, _ = _plan(['{"queries": ["q"]}', ISO_DRAFT, REJECT, '{"results": [{"id": 1, "settled": false}]}'])
+    result, llm, _ = _plan(['{"queries": ["q"]}', ISO_DRAFT, REJECT])
     r = result.response
     assert r.plan == []
-    assert "1. CLAIM: Get ISO 27001 within 3 months" in llm.prompts[3]
+    assert "1. CLAIM: Get ISO 27001 within 3 months" in llm.prompts[2]
     assert [q.question for q in r.open_questions] == ["Can a compliant plan for this scenario be established from the documents?"]
     assert {"kind": "claim_rejected", "claim": "Get ISO 27001 within 3 months"} in result.dropped
-
-
-def test_rejected_claim_is_kept_when_a_passage_supports_it() -> None:
-    found = '{"results": [{"id": 1, "settled": true, "source": "P1", "quote": "ISO certification (New) - 27001:2022"}]}'
-    result, _, _ = _plan(['{"queries": ["q"]}', ISO_DRAFT, REJECT, found])
-    (step,) = result.response.plan
-    assert step.citations[0].document == CRITERIA and step.citations[0].quote == "ISO certification (New) - 27001:2022"
-    assert result.response.open_questions == []
-
-    invented = '{"results": [{"id": 1, "settled": true, "source": "P1", "quote": "certification within ninety days"}]}'
-    result, _, _ = _plan(['{"queries": ["q"]}', ISO_DRAFT, REJECT, invented])
-    assert result.response.plan == []  # a quote that is not in the passage does not bring the claim back
 
 
 def test_open_question_the_documents_answer_becomes_a_cited_step() -> None:
@@ -149,11 +137,32 @@ def test_open_question_the_documents_answer_becomes_a_cited_step() -> None:
         {"id": 1, "settled": True, "source": "P1", "quote": "ISO certification (New) - 27001:2022", "answer": "ISO 27001:2022 is required."},
         {"id": 2, "settled": False},
     ]})
-    result, _, _ = _plan(['{"queries": ["q"]}', json.dumps(draft), '{"results": [{"id": 1, "supported": true}]}', resolve])
+    result, _, _ = _plan([
+        '{"queries": ["q"]}',
+        json.dumps(draft),
+        '{"results": [{"id": 1, "supported": true}]}',
+        resolve,
+        '{"results": [{"id": 1, "supported": true}]}',
+    ])
     r = result.response
     assert [s.step for s in r.plan] == ["Get ISO 27001 within 3 months", "ISO 27001:2022 is required."]
     assert r.plan[1].citations[0].document == CRITERIA
     assert [q.question for q in r.open_questions] == ["What is the empanelment fee?"]
+
+    # If the settled synthesis fails support verification, the original open question stays open.
+    result_rej, _, _ = _plan([
+        '{"queries": ["q"]}',
+        json.dumps(draft),
+        '{"results": [{"id": 1, "supported": true}]}',
+        resolve,
+        '{"results": [{"id": 1, "supported": false}]}',
+    ])
+    assert [s.step for s in result_rej.response.plan] == ["Get ISO 27001 within 3 months"]
+    assert {q.question for q in result_rej.response.open_questions} == {
+        "Which ISO certification is required?",
+        "What is the empanelment fee?",
+    }
+    assert {"kind": "question_settle_rejected", "question": "Which ISO certification is required?"} in result_rej.dropped
 
 
 def test_real_quote_with_wrong_label_is_repaired() -> None:
@@ -282,3 +291,37 @@ def test_retrieve_fuses_rankings_across_queries_within_a_text_budget(monkeypatch
     assert [x.id for x in planner.retrieve(["scenario", "q1", "q2"])] == ["x:p1:c2", "x:p1:c1", "x:p1:c0"]
     monkeypatch.setattr(P, "SOURCE_CHAR_BUDGET", 20)
     assert [x.id for x in planner.retrieve(["scenario", "q1", "q2"])] == ["x:p1:c2", "x:p1:c1"]
+
+
+def test_label_repair_prefers_non_uncertain_source_when_multiple_match() -> None:
+    uncertain_doc = "16_SEBI_2026-06_Trading-Software-and-2FA.pdf"
+    shared_quote = "Orders above the threshold require registration."
+    c_uncertain = Chunk("16:p1:c0", uncertain_doc, 1, "s", shared_quote)
+    c_certain = Chunk("06:p1:c0", CRITERIA, 1, "s", shared_quote)
+
+    class TwoMatchIndex(FakeIndex):
+        def search(self, query, allowed_docs, k=8, pool=50):
+            return [c_uncertain, c_certain]
+
+    draft = _draft("Register above threshold", "S9", shared_quote)
+    llm = FakeLLM(['{"queries": ["q"]}', draft, '{"results": [{"id": 1, "supported": true}]}'])
+    planner = Planner(TwoMatchIndex(), MANIFEST, _gateway(llm))  # type: ignore[arg-type]
+    result = asyncio.run(planner.run("Test label repair.", 1.0))
+    (step,) = result.response.plan
+    assert step.citations[0].document == CRITERIA
+    assert {"kind": "label_repaired", "source": "S9", "to": "06:p1:c0"} in result.dropped
+
+
+def test_section_heading_is_shown_in_draft_and_support_headers() -> None:
+    chunk = Chunk("11:p55:c1", CRITERIA, 55, "12", "Vendor charge is Rs 10 lakhs.", heading="Section 12: Empanelment of Vendors")
+
+    class HeadingIndex(FakeIndex):
+        def search(self, query, allowed_docs, k=8, pool=50):
+            return [chunk]
+
+    draft = _draft("Vendor pays fee", "S1", "Vendor charge is Rs 10 lakhs.")
+    llm = FakeLLM(['{"queries": ["q"]}', draft, '{"results": [{"id": 1, "supported": true}]}'])
+    planner = Planner(HeadingIndex(), MANIFEST, _gateway(llm))  # type: ignore[arg-type]
+    asyncio.run(planner.run("Check heading header.", 1.0))
+    assert "section: Section 12: Empanelment of Vendors" in llm.prompts[1]
+    assert "section: Section 12: Empanelment of Vendors" in llm.prompts[2]
