@@ -1,29 +1,32 @@
-generated_at: '2026-12-12T21:21:55Z'
+generated_at: '2026-12-11T14:16:51Z'
 min_quality: 0.8
 met_min_quality: true
 steps:
   understand: qwen3.8-27b
   draft: nemotron-ultra
-  verify: nemotron-nano
+  verify: nemotron-ultra
 fallbacks:
   understand:
   - nemotron-nano
-  - gpt-oss-120b
   - nemotron-ultra
+  - gpt-oss-120b
+  - gpt-oss-20b
   draft:
   - nemotron-nano
   - gpt-oss-120b
   - qwen3.8-27b
+  - gpt-oss-20b
   verify:
-  - gpt-oss-120b
-  - nemotron-ultra
+  - nemotron-nano
   - qwen3.8-27b
+  - gpt-oss-20b
+  - gpt-oss-120b
 metrics:
   judge_model: nemotron-super
   stage: full
-  quality: 0.822
-  accuracy: 0.827
-  hallucination_rate: 0.006
-  cost_per_answer_usd: 0.016433
-  p50_ms: 67300
-  p95_ms: 133500
+  quality: 0.807
+  accuracy: 0.817
+  hallucination_rate: 0.012
+  cost_per_answer_usd: 0.009826
+  p50_ms: 56400
+  p95_ms: 93100
