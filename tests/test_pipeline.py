@@ -40,9 +40,11 @@ class FakeLLM:
         self.replies = replies
         self.output_tokens = output_tokens or []
         self.prompts: list[str] = []
+        self.max_tokens: list[int] = []
 
     async def complete(self, cfg, system, user, max_tokens=2048):
         self.prompts.append(user)
+        self.max_tokens.append(max_tokens)
         out = self.output_tokens.pop(0) if self.output_tokens else 50
         return LLMResponse(self.replies.pop(0), 100, out, cfg.id, cfg.cost_usd(100, out), 5)
 
@@ -348,3 +350,4 @@ def test_answer_cut_off_at_the_length_limit_is_retried_with_a_request_to_shorten
     planner = Planner(FakeIndex(), MANIFEST, _gateway(llm))  # type: ignore[arg-type]
     asyncio.run(planner.run("A broker wants clients to run algos via API.", 1.0))
     assert "cut off at the length limit" in llm.prompts[2]
+    assert llm.max_tokens[2] == llm.max_tokens[1] // 2  # the retry reserves half the output allowance

@@ -628,15 +628,19 @@ class Planner:
         failed: list[str] = []
         while True:
             prompt = user
+            limit = max_tokens
             for attempt in range(2):
                 # The gateway enforces limits, retries, fallback and the cost caps (before the call).
-                resp = await self._gateway.complete(step, system, prompt, max_tokens, ledger, skip=set(failed))
+                resp = await self._gateway.complete(step, system, prompt, limit, ledger, skip=set(failed))
                 try:
                     return shape.model_validate(extract_json_object(resp.text))
                 except (ValueError, ValidationError) as exc:
                     log.warning("%s: invalid JSON from %s (attempt %d): %s", step, resp.model_id, attempt + 1, exc)
-                    if resp.output_tokens >= 0.95 * max_tokens:
-                        # Cut off at the length limit: the same request would be cut off again.
+                    if resp.output_tokens >= 0.95 * limit:
+                        # Cut off at the length limit: the same request would be cut off again. Ask for a
+                        # shorter answer with half the output allowance, so the retry's worst-case cost
+                        # (reserved before the call) still fits the request cap after a full-length attempt.
+                        limit = max_tokens // 2
                         prompt = (
                             f"{user}\n\nYour previous answer was cut off at the length limit. Return a shorter "
                             "answer: merge related items, keep one short quote per citation, and return only "
