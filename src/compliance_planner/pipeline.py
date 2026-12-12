@@ -324,12 +324,13 @@ class Planner:
     def retrieve(self, queries: list[str]) -> list[Chunk]:
         """Passages for the draft model: one ranking fused across all queries, filled to a text budget.
 
-        Each query's top results add 1 / (60 + rank) to a passage's score (reciprocal-rank fusion),
-        so a passage several queries agree on ranks high even if no single query puts it first.
-        The first query is the scenario itself and counts more. Documents of uncertain status come
-        after everything else. Measured against per-query round-robin with fixed slots for amending
-        documents: the passages holding the answer's key facts reached the model more often at the
-        same amount of text.
+        Each query's top results add 1 / (RETRIEVE_RRF_K + rank) to a passage's score (reciprocal-rank
+        fusion), so a passage several queries agree on ranks high even if no single query puts it
+        first. The first query is the scenario itself and counts more. Documents of uncertain status
+        come after everything else. Measured against per-query round-robin with fixed slots for
+        amending documents: the passages holding the answer's key facts reached the model more often
+        at the same amount of text. Adding the nearest passage of each amending document, or the
+        passages next to a top hit in the same section, did not raise that share further.
         """
         score: dict[str, float] = {}
         found: dict[str, Chunk] = {}
