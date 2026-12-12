@@ -36,13 +36,15 @@ class FakeIndex:
 
 
 class FakeLLM:
-    def __init__(self, replies: list[str]) -> None:
+    def __init__(self, replies: list[str], output_tokens: list[int] | None = None) -> None:
         self.replies = replies
+        self.output_tokens = output_tokens or []
         self.prompts: list[str] = []
 
     async def complete(self, cfg, system, user, max_tokens=2048):
         self.prompts.append(user)
-        return LLMResponse(self.replies.pop(0), 100, 50, cfg.id, cfg.cost_usd(100, 50), 5)
+        out = self.output_tokens.pop(0) if self.output_tokens else 50
+        return LLMResponse(self.replies.pop(0), 100, out, cfg.id, cfg.cost_usd(100, out), 5)
 
 
 CFG = ModelConfig("fake", "openai", "http://x/v1", "", "m", 1.0, 2.0, 60, 100_000)
@@ -134,7 +136,7 @@ def test_open_question_the_documents_answer_becomes_a_cited_step() -> None:
         {"question": "Blank reason?", "why_unclear": " "},
     ]
     resolve = json.dumps({"results": [
-        {"id": 1, "settled": True, "source": "P1", "quote": "ISO certification (New) - 27001:2022", "answer": "ISO 27001:2022 is required."},
+        {"id": 1, "settled": True, "subject": "ISO certification", "source": "P1", "quote": "ISO certification (New) - 27001:2022", "answer": "ISO 27001:2022 is required."},
         {"id": 2, "settled": False},
     ]})
     result, _, _ = _plan([
@@ -325,3 +327,24 @@ def test_section_heading_is_shown_in_draft_and_support_headers() -> None:
     asyncio.run(planner.run("Check heading header.", 1.0))
     assert "section: Section 12: Empanelment of Vendors" in llm.prompts[1]
     assert "section: Section 12: Empanelment of Vendors" in llm.prompts[2]
+
+
+def test_open_question_settles_only_when_the_passage_names_its_subject() -> None:
+    from compliance_planner.pipeline import _passage_names_subject
+
+    tops = "The Threshold Order Per Second (TOPS) is initially set at not exceeding 10 orders per second."
+    assert _passage_names_subject("TOPS limit", "What is the TOPS limit for registration?", tops)
+    definition = "Tech-savvy retail investors are those who develop their own algos using programming knowledge."
+    assert not _passage_names_subject("AI chatbot", "Does code written with an AI chatbot count as developing one's own algo?", definition)
+    assert not _passage_names_subject("fee", "What is the empanelment fee?", tops)  # passage does not name it
+    assert not _passage_names_subject("copy trading", "Is this allowed?", tops)  # subject not from the question
+    assert not _passage_names_subject("", "Anything?", tops)
+
+
+
+def test_answer_cut_off_at_the_length_limit_is_retried_with_a_request_to_shorten() -> None:
+    replies = ['{"queries": ["q"]}', '{"plan": [{"step": "a", "why": "w", "citations": [', '{"plan": [], "not_allowed": [], "open_questions": []}']
+    llm = FakeLLM(replies, output_tokens=[50, 8192, 50])
+    planner = Planner(FakeIndex(), MANIFEST, _gateway(llm))  # type: ignore[arg-type]
+    asyncio.run(planner.run("A broker wants clients to run algos via API.", 1.0))
+    assert "cut off at the length limit" in llm.prompts[2]

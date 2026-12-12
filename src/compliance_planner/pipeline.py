@@ -1,6 +1,7 @@
 """decompose (LLM) -> retrieve (local, optional rerank) -> plan (LLM) -> verify (code quote check + LLM support check)."""
 
 import asyncio
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 import pathlib
@@ -129,10 +130,35 @@ rule, prohibition or yes/no) for the same actor and the same condition the quest
 Mark settled=false when the passages only cover a different actor or section, a more general \
 case than the one asked, or say nothing about it. Never infer an answer from silence.
 
-For a settled question give the passage label, a quote of one sentence or less copied word for word \
-from that passage body, and a one-sentence answer stating only what that quote supports.
-Return only JSON: {"results": [{"id": 1, "settled": true, "source": "P2", "quote": "...", "answer": "..."}, \
-{"id": 2, "settled": false}]}"""
+For a settled question give the subject (the specific thing the question asks about, copied from \
+the question: a named tool, product, market, event, threshold or condition), the passage label, a \
+quote of one sentence or less copied word for word from that passage body, and a one-sentence answer \
+stating only what that quote supports.
+Return only JSON: {"results": [{"id": 1, "settled": true, "subject": "...", "source": "P2", "quote": "...", \
+"answer": "..."}, {"id": 2, "settled": false}]}"""
+
+_SUBJECT_STOPWORDS = frozenset(
+    "the a an of for to in on by with and or is are be does do can what which who whether any this that "
+    "its their under as at from it".split()
+)
+
+
+def _passage_names_subject(subject: str, question: str, passage: str) -> bool:
+    """Whether the subject comes from the question and the passage names it.
+
+    The subject's content words must appear in the question, and at least half of them (as whole
+    words, plural allowed) in the passage: "TOPS limit" is named by a passage on TOPS, while "AI
+    chatbot" is not named by a general definition of who develops their own algos.
+    """
+    words = [w for w in re.findall(r"[a-z0-9]+", subject.lower()) if w not in _SUBJECT_STOPWORDS and len(w) > 1]
+    if not words:
+        return False
+    q, p = question.lower(), passage.lower()
+    if not all(re.search(rf"\b{re.escape(w)}", q) for w in words):
+        return False
+    named = sum(1 for w in words if re.search(rf"\b{re.escape(w)}s?\b", p))
+    return named >= max(1, (len(words) + 1) // 2)
+
 
 RESOLVE_PASSAGES = 6  # passages searched for each open question
 
@@ -157,6 +183,7 @@ class _Verdicts(BaseModel):
 class _Resolution(BaseModel):
     id: int
     settled: bool
+    subject: str = ""
     source: str = ""
     quote: str = ""
     answer: str = ""
@@ -543,11 +570,16 @@ class Planner:
             verdicts = {}
         by_label = {label: c for label, c in labelled.values()}
 
-        def citation(v: _Resolution | None) -> Citation | None:
+        def citation(v: _Resolution | None, question: str) -> Citation | None:
             if v is None or not v.settled:
                 return None
             c = by_label.get(v.source.strip().strip("[]").upper())
-            if c is not None and (hit := locate_quote(v.quote, c.text)):
+            if c is None or not _passage_names_subject(v.subject, question, c.text):
+                # A passage that never names what the question is about (e.g. a general definition
+                # for a question about a specific tool) cannot settle it.
+                dropped.append({"kind": "question_settle_rejected", "question": question, "reason": "subject not in passage"})
+                return None
+            if (hit := locate_quote(v.quote, c.text)):
                 return Citation(document=c.doc, page=c.page_at(hit[1]), quote=hit[0])
             return None
 
@@ -555,7 +587,7 @@ class Planner:
         settled_pairs: list[tuple[PlanStep, OpenQuestion]] = []
         for n, item in enumerate(items, start=1):
             verdict = verdicts.get(n)
-            cit = citation(verdict)
+            cit = citation(verdict, item.question)
             if cit is not None and verdict is not None and verdict.answer.strip():
                 step = PlanStep(
                     step=verdict.answer.strip(),
@@ -603,10 +635,18 @@ class Planner:
                     return shape.model_validate(extract_json_object(resp.text))
                 except (ValueError, ValidationError) as exc:
                     log.warning("%s: invalid JSON from %s (attempt %d): %s", step, resp.model_id, attempt + 1, exc)
-                    prompt = (
-                        f"{user}\n\nYour previous answer was not valid JSON for the required shape "
-                        f"({str(exc)[:300]}). Return only the JSON object."
-                    )
+                    if resp.output_tokens >= 0.95 * max_tokens:
+                        # Cut off at the length limit: the same request would be cut off again.
+                        prompt = (
+                            f"{user}\n\nYour previous answer was cut off at the length limit. Return a shorter "
+                            "answer: merge related items, keep one short quote per citation, and return only "
+                            "the JSON object."
+                        )
+                    else:
+                        prompt = (
+                            f"{user}\n\nYour previous answer was not valid JSON for the required shape "
+                            f"({str(exc)[:300]}). Return only the JSON object."
+                        )
             failed.append(resp.model_id)
             if not any(m.id not in failed and self._gateway.usable(m) for m in self._gateway.chain(step)):
                 raise ModelOutputError(f"{step}: no model returned valid JSON (tried {failed})")
