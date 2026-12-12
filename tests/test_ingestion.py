@@ -193,3 +193,19 @@ def test_oversized_tables_are_emitted_as_separate_bounded_chunks() -> None:
     assert "[TABLES]" not in clauses[0].text
     assert all(len(c.text) <= 900 for c in clauses)
     assert clauses[1].text.startswith("[TABLES]\nColA_0 | ColB_0_") and clauses[2].text.startswith("[TABLES]\nColA_0 | ColB_0_")
+
+
+def test_deep_numbered_clause_is_indexed_with_its_parent_clause_openings() -> None:
+    from compliance_planner.index import Chunk, _with_paths
+
+    chunks = [
+        Chunk("d:p8:c1", "d.pdf", 8, "7.3.2", "7.3.2.\nRegistration of Algo product:\n7.3.2.1. Type of Algo - Whitebox or Blackbox\n7.3.2.1.2. In case of Blackbox algo, documents to be submitted:"),
+        Chunk("d:p8:c2", "d.pdf", 8, "7.3.2.1.2.1", "7.3.2.1.2.1. Registration certificate as a Research Analyst"),
+        Chunk("d:p9:c0", "d.pdf", 9, "p9", "Text that does not start with a clause number."),
+    ]
+    out = _with_paths(chunks)
+    assert out[1].path == (
+        "7.3.2 Registration of Algo product: > 7.3.2.1 Type of Algo - Whitebox or Blackbox"
+        " > 7.3.2.1.2 In case of Blackbox algo, documents to be submitted:"
+    )
+    assert out[2].path == ""

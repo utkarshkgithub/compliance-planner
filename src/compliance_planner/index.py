@@ -47,6 +47,9 @@ class Chunk:
     page_starts: tuple[tuple[int, int], ...] = ()
     # Title of the section the passage belongs to; used for search only, never shown or quoted.
     heading: str = ""
+    # Opening words of the parent clauses of a deep-numbered clause (e.g. for 7.3.2.1.2.1: the
+    # titles of 7.3, 7.3.2, 7.3.2.1, 7.3.2.1.2); used for search only, never shown or quoted.
+    path: str = ""
 
     @property
     def pages(self) -> list[int]:
@@ -68,7 +71,42 @@ def _tokenize(text: str) -> list[str]:
 def passage_text(chunk: Chunk, manifest: Manifest) -> str:
     """Text that gets embedded/BM25-indexed for a chunk: document title + section title + clause + body."""
     heading = f"{chunk.heading} | " if chunk.heading else ""
-    return f"{manifest.docs[chunk.doc].title} | {heading}{chunk.section}\n{chunk.text}"
+    path = f"{chunk.path} | " if chunk.path else ""
+    return f"{manifest.docs[chunk.doc].title} | {heading}{path}{chunk.section}\n{chunk.text}"
+
+
+_CLAUSE_NUM_RE = re.compile(r"^(\d{1,2}(?:\.\d{1,2})*)\.(?:\s+(.*))?$")
+PATH_TITLE_CHARS = 90
+
+
+def _with_paths(chunks: list[Chunk]) -> list[Chunk]:
+    """Give each passage of a multi-level numbered clause the opening words of its parent clauses.
+
+    A passage that starts at clause 7.3.2.1.2.1 ("Registration certificate as a Research Analyst")
+    does not itself say it belongs to "7.3.2.1 Type of Algo ... Whitebox or Blackbox"; search could
+    not connect it to a question about black-box algos. Clause openings are read in document
+    order and the latest opening of a number is taken, so "5." in a later list replaces an earlier one.
+    """
+    out: list[Chunk] = []
+    titles: dict[tuple[str, str], str] = {}
+    for c in chunks:
+        lines = [ln.strip() for ln in c.text.split("[TABLES]")[0].splitlines() if ln.strip()]
+        for i, line in enumerate(lines):
+            m = _CLAUSE_NUM_RE.match(line)
+            if m is None:
+                continue
+            rest = m.group(2) or (lines[i + 1] if i + 1 < len(lines) and not _CLAUSE_NUM_RE.match(lines[i + 1]) else "")
+            if rest:
+                titles[(c.doc, m.group(1))] = rest[:PATH_TITLE_CHARS]  # the latest one is the parent
+        first = _CLAUSE_NUM_RE.match(lines[0]) if lines else None
+        if first is None or "." not in first.group(1):
+            out.append(c)
+            continue
+        parts = first.group(1).split(".")
+        parents = [".".join(parts[:n]) for n in range(1, len(parts))]
+        path = " > ".join(f"{p} {titles[(c.doc, p)]}" for p in parents if (c.doc, p) in titles)
+        out.append(dataclasses.replace(c, path=path) if path else c)
+    return out
 
 
 def _headings(lines: list[str]) -> list[str | None]:
@@ -171,7 +209,7 @@ def extract_chunks(docs_dir: pathlib.Path, manifest: Manifest) -> list[Chunk]:
                 if c.is_deleted or c.is_toc or not c.text.strip():
                     continue
                 doc_chunks.append(Chunk(id=c.clause_id, doc=file, page=c.page, section=c.section_ref, text=c.text))
-        chunks.extend(_with_headings(_join_page_breaks(doc_chunks, header)))
+        chunks.extend(_with_paths(_with_headings(_join_page_breaks(doc_chunks, header))))
     return chunks
 
 
@@ -214,7 +252,7 @@ class Index:
         # Identifies the index contents, so cached answers never outlive a re-ingest.
         digest = hashlib.sha256()
         for c in chunks:
-            digest.update(f"{c.id}\x00{c.text}\x00{c.page_starts}\x00{c.heading}\x00".encode())
+            digest.update(f"{c.id}\x00{c.text}\x00{c.page_starts}\x00{c.heading}\x00{c.path}\x00".encode())
         self.fingerprint = digest.hexdigest()[:16]
         self._vectors = vectors
         self._embedder = embedder
