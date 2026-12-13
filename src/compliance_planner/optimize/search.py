@@ -65,7 +65,7 @@ async def optimize_models(
         # Each trial measures exact step assignments without hidden fallback into other tiers.
         chains = {s: [steps[s]] for s in STEPS}
         gateway = Gateway(model_map, chains, llm, meter, policy)
-        planner = Planner(index, manifest, gateway, cache=None, request_timeout_s=request_timeout_s)
+        planner = Planner(index, manifest, gateway, cache=None, request_timeout_s=request_timeout_s, answer_checks=True)
         spent_before = meter.spent_usd
         report = await evaluate_end_to_end(
             planner,
