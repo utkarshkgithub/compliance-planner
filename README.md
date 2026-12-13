@@ -241,6 +241,24 @@ uv run pytest                                  # server tests
 pip install ./client && pytest client/tests    # client tests
 ```
 
+### Python client
+
+`pip install ./client`. Requests and responses are typed pydantic objects, and the same `PlanRequest` works with the sync and async clients. It is checked with the server's own rules (scenario of 10 to 4,000 characters, cost cap ≥ 0) before anything is sent.
+
+```python
+from compliance_planner_client import AsyncCompliancePlannerClient, CompliancePlannerClient, PlanRequest
+
+request = PlanRequest(scenario="A broker wants to let retail clients run their own algos via API.", max_cost_usd=0.05)
+
+with CompliancePlannerClient("http://localhost:8000") as client:
+    answer = client.plan(request)                  # PlanResponse
+
+async with AsyncCompliancePlannerClient("http://localhost:8000") as client:
+    answer = await client.plan(request)            # PlanResponse
+```
+
+A plain scenario string (`client.plan("…", max_cost_usd=0.05)`) still works and goes through the same checks.
+
 Benchmark reports are written to `reports/eval/<timestamp>-<label>/` (`summary.json` plus per-scenario rows with the full answers), and the latest run's per-scenario numbers also to `reports/eval.csv`. The committed `reports/eval.csv` holds the five final runs (`eval-summary … --csv reports/eval.csv`).
 
 ### Configuration

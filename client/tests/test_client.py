@@ -3,6 +3,7 @@ import json
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from compliance_planner_client import (
     APIConnectionError,
@@ -13,6 +14,7 @@ from compliance_planner_client import (
     CompliancePlannerClient,
     InvalidRequestError,
     ModelOutputInvalidError,
+    PlanRequest,
     PlanResponse,
     RateLimitedError,
     ResponseError,
@@ -245,3 +247,173 @@ def test_async_transport_exceptions() -> None:
         asyncio.run(go(httpx.ReadTimeout("timeout")))
     with pytest.raises(APIConnectionError):
         asyncio.run(go(httpx.ConnectError("refused")))
+
+
+# --- typed request -------------------------------------------------------------------------------
+
+
+def _recording_handler(bodies: list[dict]):
+    def handler(req: httpx.Request) -> httpx.Response:
+        assert (req.method, req.url.path) == ("POST", "/v1/plan")
+        bodies.append(json.loads(req.content))
+        return httpx.Response(200, json=PLAN_BODY)
+
+    return handler
+
+
+def test_sync_plan_takes_a_typed_request() -> None:
+    bodies: list[dict] = []
+    with CompliancePlannerClient(transport=httpx.MockTransport(_recording_handler(bodies))) as client:
+        res = client.plan(PlanRequest(scenario="A broker offers APIs.", max_cost_usd=0.03))
+        client.plan(PlanRequest(scenario="A broker offers APIs."))
+    assert isinstance(res, PlanResponse) and res.plan[0].step == "Register the algo"
+    # No max_cost_usd -> the field is left out, so the server applies its default cap.
+    assert bodies == [{"scenario": "A broker offers APIs.", "max_cost_usd": 0.03}, {"scenario": "A broker offers APIs."}]
+
+
+def test_async_plan_takes_a_typed_request_concurrently() -> None:
+    bodies: list[dict] = []
+    requests = [PlanRequest(scenario=f"Scenario {i} for broker API.", max_cost_usd=0.01 * i) for i in range(5)]
+
+    async def go() -> list[PlanResponse]:
+        async with AsyncCompliancePlannerClient(transport=httpx.MockTransport(_recording_handler(bodies))) as client:
+            return await asyncio.gather(*(client.plan(r) for r in requests))
+
+    results = asyncio.run(go())
+    assert len(results) == 5 and all(isinstance(r, PlanResponse) for r in results)
+    assert sorted(bodies, key=lambda b: b["scenario"]) == [r.model_dump(exclude_none=True) for r in requests]
+
+
+def test_one_request_object_gives_the_same_body_sync_async_and_as_plain_values() -> None:
+    request = PlanRequest(scenario="  A broker offers APIs.  ", max_cost_usd=0.02)
+    sync_bodies: list[dict] = []
+    async_bodies: list[dict] = []
+    with CompliancePlannerClient(transport=httpx.MockTransport(_recording_handler(sync_bodies))) as client:
+        client.plan(request)
+        client.plan("  A broker offers APIs.  ", max_cost_usd=0.02)
+
+    async def go() -> None:
+        async with AsyncCompliancePlannerClient(transport=httpx.MockTransport(_recording_handler(async_bodies))) as client:
+            await client.plan(request)
+            await client.plan("  A broker offers APIs.  ", max_cost_usd=0.02)
+
+    asyncio.run(go())
+    expected = {"scenario": "A broker offers APIs.", "max_cost_usd": 0.02}  # stripped, as the server does
+    assert sync_bodies == async_bodies == [expected, expected]
+    assert request.scenario == "A broker offers APIs."  # the object was not changed by sending it
+
+
+def test_zero_cost_cap_is_sent_not_dropped() -> None:
+    bodies: list[dict] = []
+    with CompliancePlannerClient(transport=httpx.MockTransport(_recording_handler(bodies))) as client:
+        client.plan(PlanRequest(scenario="A broker offers APIs.", max_cost_usd=0))
+    assert bodies == [{"scenario": "A broker offers APIs.", "max_cost_usd": 0.0}]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"scenario": "too short"},
+        {"scenario": "   short    "},
+        {"scenario": " " * 50},
+        {"scenario": "x" * 4001},
+        {"scenario": "A broker offers APIs.", "max_cost_usd": -0.01},
+        {"scenario": "A broker offers APIs.", "max_cost_usd": float("nan")},
+        {"scenario": "A broker offers APIs.", "max_cost_usd": float("inf")},
+        {"scenario": "A broker offers APIs.", "max_cost_usd": "cheap"},
+        {"scenario": "A broker offers APIs.", "max_cots_usd": 0.01},  # misspelt field is an error, not ignored
+        {"max_cost_usd": 0.01},
+    ],
+)
+def test_invalid_typed_request_is_rejected_when_built(fields: dict) -> None:
+    with pytest.raises(ValidationError):
+        PlanRequest(**fields)
+
+
+def test_scenario_length_bounds_match_the_server() -> None:
+    assert PlanRequest(scenario="x" * 10).scenario == "x" * 10
+    assert len(PlanRequest(scenario="x" * 4000).scenario) == 4000
+
+
+def test_typed_request_is_immutable() -> None:
+    request = PlanRequest(scenario="A broker offers APIs.")
+    with pytest.raises(ValidationError):
+        request.max_cost_usd = 5.0  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(
+    ("scenario", "cost"),
+    [("too short", None), (" " * 40, None), ("x" * 4001, None), ("A broker offers APIs.", -1.0), ("A broker offers APIs.", float("nan"))],
+)
+def test_invalid_plain_values_fail_before_sending_sync_and_async(scenario: str, cost: float | None) -> None:
+    calls = 0
+
+    def handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json=PLAN_BODY)
+
+    with CompliancePlannerClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(InvalidRequestError):
+            client.plan(scenario, max_cost_usd=cost)
+
+    async def go() -> None:
+        async with AsyncCompliancePlannerClient(transport=httpx.MockTransport(handler)) as client:
+            await client.plan(scenario, max_cost_usd=cost)
+
+    with pytest.raises(InvalidRequestError):
+        asyncio.run(go())
+    assert calls == 0
+
+
+def test_cost_given_twice_or_wrong_request_type_is_a_type_error() -> None:
+    calls = 0
+
+    def handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json=PLAN_BODY)
+
+    request = PlanRequest(scenario="A broker offers APIs.")
+    with CompliancePlannerClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(TypeError, match="inside the PlanRequest"):
+            client.plan(request, max_cost_usd=0.01)
+        for bad in ({"scenario": "A broker offers APIs."}, None, 42):
+            with pytest.raises(TypeError, match="PlanRequest or a str"):
+                client.plan(bad)  # type: ignore[arg-type]
+
+    async def go() -> None:
+        async with AsyncCompliancePlannerClient(transport=httpx.MockTransport(handler)) as client:
+            await client.plan(request, max_cost_usd=0.01)
+
+    with pytest.raises(TypeError):
+        asyncio.run(go())
+    assert calls == 0
+
+
+def test_typed_request_still_retries_and_maps_errors() -> None:
+    delays: list[float] = []
+    outcomes = [
+        httpx.Response(429, json={"error": {"type": "rate_limited", "message": "slow"}}, headers={"Retry-After": "1"}),
+        httpx.Response(200, json=PLAN_BODY),
+    ]
+    bodies: list[dict] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(req.content))
+        return outcomes.pop(0)
+
+    request = PlanRequest(scenario="A broker offers APIs.", max_cost_usd=0.05)
+    with CompliancePlannerClient(max_retries=2, sleep=delays.append, transport=httpx.MockTransport(handler)) as client:
+        assert len(client.plan(request).plan) == 1
+    assert delays == [1.0] and bodies == [request.model_dump()] * 2
+
+    async def budget(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(402, json={"error": {"type": "budget_exceeded", "message": "cap"}})
+
+    async def go() -> None:
+        async with AsyncCompliancePlannerClient(max_retries=0, transport=httpx.MockTransport(budget)) as client:
+            await client.plan(request)
+
+    with pytest.raises(BudgetExceededError):
+        asyncio.run(go())

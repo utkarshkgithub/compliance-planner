@@ -26,7 +26,7 @@ from compliance_planner_client.exceptions import (
     UpstreamRejectedError,
     UpstreamTimeoutError,
 )
-from compliance_planner_client.models import HealthStatus, PlanResponse
+from compliance_planner_client.models import HealthStatus, PlanRequest, PlanResponse
 
 _BY_TYPE: dict[str, type[CompliancePlannerError]] = {
     "invalid_request": InvalidRequestError,
@@ -129,8 +129,20 @@ def _backoff(
     return min(base_s * (2**attempt) + jitter() * base_s, max_s)
 
 
-def _plan_payload(scenario: str, max_cost_usd: float | None) -> dict[str, object]:
-    return {"scenario": scenario} if max_cost_usd is None else {"scenario": scenario, "max_cost_usd": max_cost_usd}
+def _plan_payload(request: PlanRequest | str, max_cost_usd: float | None) -> dict[str, object]:
+    """The JSON body for POST /v1/plan. Accepts a `PlanRequest`, or a scenario string (with an optional
+    `max_cost_usd`) that is turned into one, so both forms are validated the same way before sending."""
+    if isinstance(request, PlanRequest):
+        if max_cost_usd is not None:
+            raise TypeError("pass max_cost_usd inside the PlanRequest, not as a separate argument")
+    elif isinstance(request, str):
+        try:
+            request = PlanRequest(scenario=request, max_cost_usd=max_cost_usd)
+        except ValidationError as exc:
+            raise InvalidRequestError(f"Invalid plan request: {exc}") from exc
+    else:
+        raise TypeError(f"request must be a PlanRequest or a str, got {type(request).__name__}")
+    return request.model_dump(mode="json", exclude_none=True)
 
 
 class CompliancePlannerClient:
@@ -190,10 +202,11 @@ class CompliancePlannerClient:
         return _parse_model(self._request("GET", "/health", timeout=timeout), HealthStatus)
 
     def plan(
-        self, scenario: str, *, max_cost_usd: float | None = None, timeout: float | None = None
+        self, request: PlanRequest | str, *, max_cost_usd: float | None = None, timeout: float | None = None
     ) -> PlanResponse:
+        """Answer a scenario. Pass a `PlanRequest`, or a scenario string and an optional `max_cost_usd`."""
         return _parse_model(
-            self._request("POST", "/v1/plan", json=_plan_payload(scenario, max_cost_usd), timeout=timeout),
+            self._request("POST", "/v1/plan", json=_plan_payload(request, max_cost_usd), timeout=timeout),
             PlanResponse,
         )
 
@@ -255,9 +268,10 @@ class AsyncCompliancePlannerClient:
         return _parse_model(await self._request("GET", "/health", timeout=timeout), HealthStatus)
 
     async def plan(
-        self, scenario: str, *, max_cost_usd: float | None = None, timeout: float | None = None
+        self, request: PlanRequest | str, *, max_cost_usd: float | None = None, timeout: float | None = None
     ) -> PlanResponse:
+        """Answer a scenario. Pass a `PlanRequest`, or a scenario string and an optional `max_cost_usd`."""
         return _parse_model(
-            await self._request("POST", "/v1/plan", json=_plan_payload(scenario, max_cost_usd), timeout=timeout),
+            await self._request("POST", "/v1/plan", json=_plan_payload(request, max_cost_usd), timeout=timeout),
             PlanResponse,
         )

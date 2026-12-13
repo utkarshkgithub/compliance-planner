@@ -1,6 +1,23 @@
-"""Typed response models matching the Compliance Planner API schema."""
+"""Typed request and response models matching the Compliance Planner API schema."""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class PlanRequest(BaseModel):
+    """Body of POST /v1/plan. Same limits as the server, so a bad request fails before it is sent."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    scenario: str = Field(min_length=10, max_length=4000)
+    max_cost_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+    @field_validator("scenario")
+    @classmethod
+    def _strip_non_empty(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 10:
+            raise ValueError("scenario must contain at least 10 non-whitespace characters")
+        return cleaned
 
 
 class Citation(BaseModel):
