@@ -1,0 +1,79 @@
+{
+  "label": "final-optim-run1",
+  "retrieval": {
+    "key_point_evidence_recall_pct": 90.4,
+    "key_point_evidence_recall_tuning_set_pct": 90.5,
+    "source_recall_pct": 97.0,
+    "scenarios_full_recall": 26,
+    "scenarios_scored": 28,
+    "avg_sources": 33.9,
+    "avg_source_chars": 23970
+  },
+  "models_by_step": {
+    "decompose": [
+      "qwen3.8-27b",
+      "nemotron-nano",
+      "gpt-oss-120b",
+      "nemotron-ultra"
+    ],
+    "plan": [
+      "nemotron-ultra",
+      "nemotron-nano",
+      "gpt-oss-120b",
+      "qwen3.8-27b"
+    ],
+    "verify": [
+      "nemotron-nano",
+      "gpt-oss-120b",
+      "nemotron-ultra",
+      "qwen3.8-27b"
+    ]
+  },
+  "scenarios_sha256": "62a0289765aab1d96f2b8828aea7f652750ec35989061e854ba4e2c902cf4339",
+  "git_commit": "96c9093",
+  "end_to_end": {
+    "scenarios": 29,
+    "failed": [],
+    "quality": 0.832,
+    "quality_unrounded": 0.8323658751099385,
+    "accuracy_pct": 83.7,
+    "accuracy_tuning_set_pct": 87.9,
+    "accuracy_holdout_pct": 63.3,
+    "key_point_coverage_pct": 85.7,
+    "forbidden_statements_made": 2,
+    "key_point_evidence_recall_pct": 90.4,
+    "key_points_missed_with_evidence_in_sources": 9,
+    "key_points_missed_evidence_not_retrieved": 2,
+    "settled_points_raised_as_open": 2,
+    "boilerplate_open_questions": 0,
+    "open_questions_per_answer_settled_scenarios": 2,
+    "open_questions_per_answer_unsettled_scenarios": 2,
+    "hallucination_rate_pct": 0.5,
+    "pre_verification_unsupported_pct": 4.3,
+    "claims_rejected_by_support_check": 12,
+    "claims_kept_with_a_new_citation": 0,
+    "open_questions_settled_by_the_documents": 7,
+    "label_repairs": 28,
+    "citation_recall_pct": 88.1,
+    "not_allowed_detection_pct": 100,
+    "open_question_detection_pct": 80.0,
+    "stale_citation_scenarios": 0,
+    "cost_per_answer_usd": 0.015292,
+    "cost_by_step_usd": {
+      "decompose": 0.001245,
+      "plan": 0.013585,
+      "verify": 0.000462
+    },
+    "avg_input_tokens": 20008,
+    "avg_output_tokens": 3691,
+    "latency_p50_s": 74.8,
+    "latency_p95_s": 145.3
+  },
+  "judge_model": "nemotron-super",
+  "rerank": {
+    "model": null,
+    "max_sources": 40,
+    "reranked": 0,
+    "fell_back": 0
+  }
+}

@@ -46,6 +46,19 @@ reports/eval/*
 !reports/eval/20261211-234307-relied-on-run2/
 !reports/eval/20261212-001604-relied-on-run1-s08-rerun/
 !reports/eval/20261212-001607-relied-on-run2-s08-rerun/
+!reports/eval/20261213-000100-final-run1/
+!reports/eval/20261213-001100-final-run2/
+!reports/eval/20261213-002040-final-run3/
+!reports/eval/20261213-002947-final-run4/
+!reports/eval/20261213-003913-final-run5/
+!reports/eval/20261213-004811-before-ultra-run1/
+!reports/eval/20261213-005940-before-ultra-run2/
+!reports/eval/20261213-010845-before-ultra-run3/
+!reports/eval/20261213-025236-final-optim-run1/
+!reports/eval/20261213-030424-final-optim-run2/
+!reports/eval/20261213-031616-final-optim-run3/
+!reports/eval/20261213-033100-final-optim-run4/
+!reports/eval/20261213-034158-final-optim-run5/
 reports/eval/*/*.partial.jsonl
 # Built or downloaded at ingest / image build
 data/index/
