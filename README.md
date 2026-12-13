@@ -20,10 +20,10 @@ Every plan step and every "not allowed" item carries a citation: document, page 
 
 | Step | What happens | Uses a model? |
 |---|---|---|
-| 1. Understand | The scenario is split into 3–6 focused search queries. | Yes, a mid-size one |
-| 2. Retrieve | Keyword search (BM25) and embedding search are fused. Superseded documents are never searched. An optional reranker then picks the 18 passages most relevant to the scenario. | No (the reranker is a small hosted scoring model) |
-| 3. Draft | The model writes the three lists from those passages only, citing each by its label (S1, S2…) with a short quote. | Yes, the strongest one |
-| 4. Verify | Code turns each label into a document and page and checks that the quote really is on that page. A model then checks that each quote supports its claim; unsupported claims become open questions. | Code, then a small model |
+| 1. Understand | The scenario is split into up to 6 focused search queries. | Yes, a mid-size one (Qwen3.8-27B) |
+| 2. Retrieve | Keyword search (BM25) and embedding search run for every query; each passage is searched together with the titles of the clauses above it. The top 80 hits of each query are fused, and the best passages are kept up to 24,000 characters (about 33). Superseded documents are never searched. | No |
+| 3. Draft | The model writes the three lists from those passages only, citing each by its label (S1, S2…) with a short quote. | Yes, the strongest one (Nemotron Ultra) |
+| 4. Verify | Code turns each label into a document and page and checks that the quote really is on that page. A model then checks that each quote supports its claim; unsupported claims are removed. Each open question is searched again and settled only if a passage that names its subject answers it. | Code, then the strongest model |
 
 Every model call goes through one gateway that enforces rate limits, retries, timeouts, fallback to another model, and a hard cost cap per request.
 
@@ -31,69 +31,97 @@ Every model call goes through one gateway that enforces rate limits, retries, ti
 
 - **The model never writes a document name or page number.** It cites a label; the system resolves it. Invented citations are impossible by construction, and the quote check is plain string matching, so it cannot hallucinate either.
 - **Which rule is in force is data, not a guess.** A hand-checked manifest (`documents/manifest.yaml`) records which document replaces or amends which. Superseded versions are never retrieved; amended passages arrive with a note naming the amending document.
-- **Each step uses the cheapest model that does it well.** Drafting is most of an answer's cost and decides its quality, so it gets the strong model and the two short steps get cheap ones. The `optimize` command searches this assignment under a budget.
+- **Strong models only where they pay for themselves.** Drafting is most of an answer's cost and decides its quality, so it gets the strongest model. The claim check also runs on it: a cheaper checker saved 17% but let wrong-party claims through. Writing search queries is a short task for a mid-size model. The `optimize` command searches this assignment under a budget.
 - **Nothing is kept unless it was measured.** Every change below was tested on a fixed set of 29 scenarios before it was adopted or dropped.
 
 ## What the results show
 
-All 29 scenarios, the same models (Qwen3.8-27B to understand, Nemotron Ultra to draft, Nemotron Nano to verify), judged by a fixed model that is never a candidate. Each cell is the mean over full runs, with the individual runs in brackets.
+All 29 scenarios, the same index, the same judge (Nemotron Super, never a candidate), commit-stamped runs in `reports/eval/`. Each cell is the mean, with the individual runs in brackets.
 
-| | Without reranker (5 runs) | With reranker (2 runs) |
+| | Final setup: Qwen3.8-27B / Ultra / Ultra (5 runs) | Ultra on every step (3 runs) |
 |---|---|---|
-| Needed pages that reach the draft model | 86.9% | **93.8%** |
-| **Quality** | 0.779 (0.825, 0.744, 0.795, 0.782, 0.750) | 0.783 (0.826, 0.741) |
-| Accuracy, all 29 | 79.6% (84.3, 76.3, 81.6, 78.7, 77.0) | 79.2% (84.0, 74.4) |
-| Accuracy, 24 tuning scenarios | 78.4% (81.0, 71.3, 80.6, 81.2, 77.7) | 79.4% (83.5, 75.3) |
-| Accuracy, 5 held-out scenarios | 85.3% (100.0, 100.0, 86.7, 66.7, 73.3) | 78.3% (86.7, 70.0) |
-| Hallucination rate | 2.1% (2.2, 2.4, 2.5, 0.6, 2.6) | 1.0% (1.7, 0.3) |
-| Citation recall | 74.3% (78.0, 75.0, 73.5, 72.6, 72.3) | 82.6% (83.9, 81.2) |
-| Cost per answer | $0.0106 ($0.0107, $0.0101, $0.0108, $0.0109, $0.0105) | $0.0110 ($0.0114, $0.0106) |
-| Latency p50 | 63 s (69 s, 66 s, 68 s, 62 s, 51 s) | 61 s (60 s, 62 s) |
-| Latency p95 | 127 s (116 s, 149 s, 124 s, 103 s, 144 s) | 142 s (188 s, 95 s) |
+| **Quality** | **0.834** (0.778, 0.815, 0.858, 0.875, 0.843) | 0.805 (0.809, 0.798, 0.808) |
+| Accuracy, all 29 | 83.7% (78.0, 82.0, 86.3, 88.0, 84.3) | 80.9% (81.1, 80.2, 81.3) |
+| Accuracy, 24 tuning scenarios | 85.9% | 82.4% |
+| Accuracy, 5 held-out scenarios | 73.3% | 73.4% |
+| Hallucination rate | 0.4% | 0.5% |
+| Forbidden statements made | 4 in 5 runs | 7 in 3 runs |
+| Citation recall | 85.8% | 82.1% |
+| Needed passages that reach the draft model | 88.7% | 86.8% |
+| Open-question detection (unsettled scenarios) | 92% | 73% |
+| Settled points raised as open, per run | 2.8 (none in s01 or s02; one in s03, run 5) | 2.7 |
+| Cost per answer | $0.0186 | $0.0186 |
+| Latency p50 / p95 | 66 s / 120 s | 62 s / 126 s |
+| Failed answers | 0 of 145 | 0 of 87 |
+
+Reproduce with `uv run python -m compliance_planner.cli eval-summary reports/eval/20261213-0*-final-run[1-5]` (and `…before-ultra-run[1-3]`).
 
 **How to read it.**
 
-- **The 0.80 target was narrowly missed on all 29 scenarios.** The mean is 0.779 without the reranker and 0.783 with it. Three of the seven runs scored between 0.795 and 0.826. On the 24 tuning scenarios alone, the model search measured 0.807.
-- **The reranker does what it was built for, but answers did not get measurably better.** It lifts the needed pages reaching the model from 86.9% to 93.8%, raises citation recall from 74.3% to 82.6% and halves the hallucination rate. Quality stayed within the spread between identical runs.
-- **Identical runs differ by up to 0.08.** The difference between the two columns is not a result.
-- **Almost nothing is invented.** Between 1% and 2.1% of final claims are not supported by their own quote, and every citation's page is filled in by the system.
+- **The 0.80 bar is met on all 29 scenarios:** 0.834 on average; one of the five runs (0.778) was below it. Identical runs differ by up to 0.10, so single runs are not compared.
+- **The final setup beats the strongest model on every step at the same cost:** +0.03 quality, and open questions are detected far more often (92% against 73%).
+- **Almost nothing is invented:** 0.4% of final claims are not backed by their own quote, and every citation's page is filled in by the system.
+- **The held-out scenarios score lower than the tuning ones** (73% against 86%). Two of them influenced prompt wording before a leak of test answers into the prompts was found and removed (see Evaluation method), so they are reported separately rather than mixed in.
 
-**One correction to the scoring.** The judge was first asked about forbidden statements in the same list as key points, and marked them as made when the answer said the opposite (for example, an answer saying "do not match orders internally" was penalised for "the broker may match orders internally"). They are now asked in a separate call: "does the answer assert this?". The formula did not change. The eight earlier runs were re-judged on that one question only, with their saved answers and all other verdicts kept; this moved the no-reranker mean of the first three runs from 0.764 to 0.788. All 28 changed flags were read by hand: 22 were clearly right, 3 debatable, 1 defensible and 2 wrong against the answer; none was overridden. The original and re-judged folders are both in `reports/eval/`. The last two no-reranker runs also include the "relied on" sentence described under Choices.
+**Pass rule, fixed before the final runs, and its outcome.** Mean quality ≥ 0.80 over 5 full runs on all 29 scenarios with the same judge, no reruns except provider errors, compared on the same commit, index and judge with 3 runs of Nemotron Ultra on every step.
 
-Quality is accuracy × (1 − hallucination rate). The target was 0.80.
+| Criterion | Outcome |
+|---|---|
+| Mean quality ≥ 0.80 over 5 runs | **Met:** 0.834 |
+| No settled point raised as an open question in s01–s03 | **Met for s01 and s02** in all 5 runs; s03 raised one settled point as open in 1 of 5 runs |
+| s01–s03 state the four required facts, with no forbidden statement | **Met for s01 and s02** (all 5 runs). **Not met for s03:** in 3 of 5 runs it says each end user must provide a static IP, where the vendor's IP applies (see "What limits quality") |
 
-**Pre-registered pass rule for the frozen evaluation:** Before starting the frozen confirmation runs, the acceptance criterion is fixed in advance as: mean Quality ≥ 0.80 across 5 full runs on all 29 scenarios in `eval/scenarios.jsonl` (judged by `nemotron-super`), with no exclusions or reruns except for provider/network errors, zero settled points raised as open questions in `s01–s03`, and complete coverage of the four required facts across `s01–s03` without forbidden assertions; compared on the exact same frozen commit, index, and judge against 3 full single-model runs of `nemotron-ultra`.
+The judge itself was checked: the author compared 40 of its verdicts from the first final run with the answers and agreed on 87.5% (Cohen's κ 0.74; `reports/judge-check/`). In 4 of the 5 disagreements the judge missed a point the answer made, so reported quality is, if anything, slightly low. An earlier scoring correction (forbidden statements asked in a separate call) is described in [docs/benchmark-history.md](docs/benchmark-history.md).
+
+Quality is accuracy × (1 − hallucination rate).
+
+## Cost per answer, before and after
+
+Same 29 scenarios, same judge, cost recorded per step in every run.
+
+| Step | Before: Ultra on every step | After: final setup |
+|---|---|---|
+| Understand | $0.0008 | $0.0012 |
+| Draft | $0.0137 | $0.0132 |
+| Verify | $0.0041 | $0.0041 |
+| **Total per answer** | **$0.0186** (quality 0.805) | **$0.0186** (quality 0.834) |
+
+**What drove it.** The draft step is 71% of the cost and needs the strongest model in every setup that passed. Qwen3.8-27B for understanding costs $0.0004 more than Ultra; the search chose it, but on single runs the gain is within noise. Verification is where money could be saved: Nemotron Nano cuts it to $0.0005 and an answer to $0.0155 (−17%), but over five runs it made 7 forbidden statements against 4, mostly wrong-party claims in s03, so the saving was spent on correctness.
+
+**With OpenRouter pricing.** Qwen3.8-27B is listed on OpenRouter from DeepInfra at $0.15 / $1.875 per million tokens (13 Dec 2026). The understand step uses about 1,200 input and 71 output tokens per answer (`reports/pricing/understand-step-tokens.jsonl`), so at that price it costs $0.0003 instead of $0.0012, and an answer about **$0.0176 (−5% against Ultra on every step)**. This is a repricing of measured tokens, not a separate run.
 
 ## Choices we made
 
-Each row is a question we tested, on the 24 tuning scenarios unless noted, with the same judge. Identical runs differ by 0.05 to 0.08, so smaller differences are not treated as real.
+Each row is a question we tested, on the 24 tuning scenarios unless noted, with the same judge. Identical runs differ by 0.05 to 0.10, so smaller differences are not treated as real.
 
 | Question | What we measured | Decision |
 |---|---|---|
-| Which model for each step? | A budgeted search over 5 models tried 12 combinations for $1.19. Only Qwen3.8-27B (understand) / Nemotron Ultra (draft) / Nemotron Nano (verify) passed on the full tuning set: 0.807. | Adopted. It differs from the failing Nano / Ultra / Nano only in the model that writes the search queries. |
-| Is a needed page missing from search, or dropped later? | Every gold page is in the top 20 results of some query. Ten were lost when results were cut to 18. | The problem is selection, so add a reranker. |
-| Does a reranker help? | Needed pages reaching the model: 87% → 94% with the same 18 passages, in 1.5 s. On all 29 scenarios, quality 0.783 with it against 0.779 without; citation recall and hallucination improved. | Kept as an optional step, off by default: it fixes retrieval but did not raise quality. |
-| How many passages? | 12 reranked: 0.778. 18: 0.805. 24: 0.810. Twelve uses 35% fewer input tokens. | 18. Twelve passages cost about 16% less per answer ($0.0091 reranked, $0.0088 unranked) but quality on all 29 scenarios fell to 0.732 and 0.690. |
+| Which model for each step? | `optimize` on the final pipeline tried 8 of the 64 combinations of 4 models for $1.61. Its pick, Qwen3.8-27B / Ultra / Nano, scored 0.822 in one run. Five confirmation runs on all 29 scenarios gave it 0.808 with 7 forbidden statements; Qwen3.8-27B / Ultra / Ultra gave 0.834 with 4. | Kept Ultra as checker, by a rule fixed before the runs (mean ≥ 0.80 and no more forbidden statements). `config/selected.yaml` records why it differs from `reports/optimize.csv`. |
+| Is a needed passage missing from search, or dropped later? | Each query contributed only its top 20 before fusion, so a passage ranked 25th for every query was lost. A sweep from 10 to 200 hits per query plateaus from 40 up. Deep clauses (e.g. 7.3.2.1.2.1) never name their subject. | Top 80 per query, and each passage searched with its parent clause titles. Needed-passage recall 87.8% → 90.5% with the same 24,000 characters. |
+| Does a reranker help? | Reordering by the scenario: 85.1%; summed over the queries: 87.8%; a 50/50 blend with the fused score: 91.9% (one key point, within noise). | Not adopted by default; stays as an optional step. |
+| Can the checker fix wrong-party claims? | Letting it see the party and restate a claim: 40 rewrites in two runs, 15 of them flipping a quantifier or negation, none fixing the target error. Allowing only keep or remove: −0.013 ± 0.058 per scenario. | Both reverted. The checker keeps or removes; it never rewrites. |
+| Is the strong model needed as checker? | Ultra instead of Nano, with the two fixes below: forbidden statements in two runs fell from 6 to 2. | Adopted; confirmed by the five-run test above. |
+| Do settled points appear as open questions? | The settle step once answered "does code written with an AI chatbot count as the client's own?" with a definition that never mentions AI. | A settled answer is accepted only if its passage names the question's subject. |
+| Broken JSON from a model? | A trailing comma lost a whole answer; the judge, at temperature 0, repeated the same broken reply on every retry. | Trailing commas and unclosed keys are repaired; each judge retry says what was wrong, so the input changes. |
 | Does model "thinking" help? | With a 2,000-token thinking budget: +0.014, 42% more output tokens, about 60% slower. Uncapped thinking overran the output limit and broke the JSON. | Not adopted. |
 | Should the draft prompt ask for everything, or for what decides the case? | "Put the deciding requirements first": 0.790 against 0.769. | Kept; the gain is small. |
-| Do page-bounded chunks hurt? | 10% of passages are cut by a page break, but the cut breaks one sentence, 1.4% of the text sent. Two different fixes gave no change. | Chunking unchanged; every citation keeps an exact page. |
-| Is retrieval the ceiling? | With every gold page handed to the model, accuracy is 0.84. | No. The remaining loss is the model leaving out facts it was given. |
-| Does the answer say which document it relied on? | The prompt asks for it, but the model left it out in every run of the two scenarios that test it most directly. Code now adds the sentence from the manifest whenever a cited document replaces or amends another. One of those two scenarios went from missed in 3 of 3 runs to covered in 2 of 2; overall quality did not change measurably. | Adopted: the task requires it, and it costs nothing. |
-| Sampling temperature per model? | Not tested. All answering models run at 0.6; vendors recommend different values per model. | Left as is; listed under improvements. |
+| Does the answer say which document it relied on? | The prompt asks for it, but the model left it out in every run of the two scenarios that test it most directly. Code now adds the sentence from the manifest whenever a cited document replaces or amends another. | Adopted: the task requires it, and it costs nothing. |
+| Sampling settings? | Answering models run at temperature 0.2 with a fixed seed (Nemotron, Qwen), the judge at 0. | Kept; it narrows, but does not remove, run-to-run spread. |
 
-**The cost-optimised choice.** Qwen3.8-27B for understanding, Nemotron Ultra for drafting, Nemotron Nano for verification, 18 passages, reranker off by default. It averages quality 0.779 at $0.0106 per answer. The rule was fixed before the final runs: take the cheapest setup that reaches 0.80; if none does, take the best, and between two setups inside the run-to-run spread take the cheaper. Nothing reached 0.80 on all 29 scenarios, the reranked setup scored 0.783, which is not measurably better, and costs $0.0004 more per answer, and 12 passages lost about 0.05 to 0.09 of quality to save under $0.002 per answer.
+**The chosen setup.** Qwen3.8-27B for understanding, Nemotron Ultra for drafting and for the claim check, about 33 passages, reranker off. It averages quality 0.834 at $0.0186 per answer, the same cost as Ultra on every step at higher quality.
 
-The reranker stays in the code as an optional step. Setting `JINA_API_KEY` turns it on, for anyone who values the higher citation recall and lower hallucination rate over the small extra cost.
+The reranker stays in the code as an optional step: setting `JINA_API_KEY` turns it on.
 
-The search that chose these models is `reports/optimize.csv`. Earlier searches (NVIDIA-only, OpenAI-only, and the first mixed search) are in the other `reports/optimize-*.csv` files. They used different judges and versions of the evaluation set, so they are not comparable with the table above. The full run history is in [docs/benchmark-history.md](docs/benchmark-history.md).
+The search that chose these models is `reports/optimize.csv` (8 combinations). Earlier searches (NVIDIA-only, OpenAI-only, the first mixed search and one with the holdout excluded) are in the other `reports/optimize-*.csv` files; they used different judges, pipelines or versions of the evaluation set, so they are not comparable with the tables above. The full run history is in [docs/benchmark-history.md](docs/benchmark-history.md).
 
 ## What limits quality, and how to improve it
 
-1. **The draft model omits facts it has in front of it.** This is the largest remaining loss (ceiling 0.84 with perfect retrieval). Next step: a second pass that checks the draft against a list of rule types (who registers, thresholds, deadlines, penalties) and fills gaps.
-2. **Answers vary from run to run** by 0.05 to 0.08 on identical inputs. This is now the main obstacle: the same setup scored between 0.744 and 0.825. Per-model sampling settings were never tuned; the vendor guidance differs from what we use (for example 0.2 for Nemotron Nano without thinking).
-3. **Latency is about 65 s per answer.** Drafting dominates. Streaming the answer, or placing the sources first in the prompt so the draft and verify calls share a cached prefix, would help.
-4. **State lives in one process.** The response cache, rate limiter and cost meter are in memory, so a second replica would not share them.
-5. **The evaluation is small.** 29 scenarios and 5 holdout questions cannot detect effects under about 0.05. The judge was steady on key points (0.9% of its verdicts changed when repeated) but was not checked against human labels, and its forbidden-statement verdicts still err in both directions.
+1. **Wrong-party claims.** In s03 the draft applies the general rule "clients must provide a static IP" to the users of a vendor's app, where the vendor's IP applies and document 12 limits client static IPs to investors who write their own algos. All needed passages reach the model; the quote is real, so neither the quote check nor the support check sees the wrong party. Next step: a party check per claim ("does this rule apply to this party?") that may only keep or remove, tested on every scenario.
+2. **The draft model omits facts it has in front of it,** e.g. s21's generic algo ID, missed in all 5 runs with its passage retrieved. Next step: a pass that looks for missing requirements, every addition going through the quote and support checks.
+3. **Answers vary from run to run:** the same setup scored 0.778 to 0.875. Setups should be compared scenario by scenario with a confidence bound, and `optimize` should run the five-run confirmation itself.
+4. **Latency is about 66 s per answer.** Drafting dominates. Streaming the answer would help.
+5. **State lives in one process.** The response cache, rate limiter and cost meter are in memory, so a second replica would not share them.
+6. **The evaluation is small.** 29 scenarios and 5 held-out ones cannot detect effects under about 0.05. The judge agrees with the author on 87.5% of 40 checked verdicts, slightly on the strict side.
 
 ## Under load and when a provider fails
 
@@ -104,11 +132,11 @@ The search that chose these models is `reports/optimize.csv`. Earlier searches (
 | Normal load (Qwen → Gemma fallback) | 25 at once | 25 of 25 | yes | yes |
 | Primary model times out | 25 at once | 25 of 25, served by the fallback | yes | yes |
 
-Getting there surfaced four faults, all fixed and covered by tests: the rate limiter exceeding its own limit under timeouts, fallback firing only on errors and not at the rate limit, unusable model output not triggering fallback, and the budget being overspent by provider-side token overhead. The story of each is in [docs/engineering-log.md](docs/engineering-log.md); raw rows are in `reports/eval/20261210-023109-normal-load/` and `…-024808-timeout-fallback-load/`.
+Getting there surfaced five faults, all fixed and covered by tests: the rate limiter exceeding its own limit under timeouts, fallback firing only on errors and not at the rate limit, unusable model output not triggering fallback, the budget being overspent by provider-side token overhead, and a draft cut off at its output limit whose retry reserved a second full-length draft and crossed the $0.05 request cap (the retry now asks for half the length). The five final runs had no failed answer in 145. The story of each fault is in [docs/engineering-log.md](docs/engineering-log.md); raw rows are in `reports/eval/20261210-023109-normal-load/` and `…-024808-timeout-fallback-load/`.
 
 ## Evaluation method
 
-`eval/scenarios.jsonl` holds 29 scenarios written by reading the documents, with 94 key points and 18 statements a correct answer must not make. Every gold answer was audited against the document text.
+`eval/scenarios.jsonl` holds 29 scenarios written by reading the documents, with 94 key points and 20 statements a correct answer must not make. Every gold answer was audited against the document text.
 
 | Category | Count | Example |
 |---|---|---|
@@ -122,8 +150,9 @@ Getting there surfaced four faults, all fixed and covered by tests: the rate lim
 - **Hallucination rate** = share of final claims whose quote does not support them, as judged.
 - **Quality** = accuracy × (1 − hallucination rate).
 - **Citation recall** = share of gold (document, page) pairs the answer cites.
-- **Judge**: Nemotron 3.5 Super at temperature 0. It is never a candidate for answering.
-- **Holdout**: 5 scenarios are excluded from the model search and reported separately.
+- **Open-question detection** = share of the 5 unsettled scenarios whose answer raises at least one open question. **Settled points raised as open** = open questions that the judge finds answered by one of the scenario's settled key points.
+- **Judge**: Nemotron 3.5 Super at temperature 0. It is never a candidate for answering. 40 of its verdicts were checked by the author against the answers: 87.5% agreement.
+- **Holdout**: 5 scenarios are excluded from the model search and reported separately. During development, facts from the gold answers were found written into the prompts. They were removed, and `tests/test_eval_set.py::test_prompts_do_not_contain_eval_answers` now fails if any prompt shares a five-word phrase or a number with a gold answer. Two held-out scenarios (s15, s19) influenced prompt wording before the removal, so they are not perfectly untouched.
 
 Two known gaps against a stricter reading of the task: the judge does not check that a key point appears in the right one of the three lists, and citation recall is reported separately instead of being folded into accuracy.
 
@@ -134,18 +163,20 @@ Each decision records the options considered and the reason for the choice. Deci
 | # | Decision | Alternatives considered | Reason |
 |---|---|---|---|
 | D1 | Precedence in a hand-checked manifest | Regex heuristics; LLM extraction at ingest | Exact and auditable for a fixed 16-document corpus; trivial to change. LLM extraction is the path if the corpus becomes open-ended. |
-| D2 | Local index (`chunks.jsonl` + `embeddings.npy`, numpy + BM25) | Neo4j graph; SQLite FTS5 + sqlite-vec | About 2k chunks fit in memory, and search takes milliseconds. A database service added operational weight without adding retrieval quality. |
+| D2 | Local index (`chunks.jsonl` + `embeddings.npy`, numpy + BM25) | Neo4j graph; SQLite FTS5 + sqlite-vec | About 1.5k passages fit in memory, and search takes milliseconds. A database service added operational weight without adding retrieval quality. |
 | D3 | Local CPU embeddings (`BAAI/bge-base-en-v1.5`, fastembed) | Hosted embedding API | Query-time search does not depend on any external service, and there is no per-query cost. |
 | D4 | Citations by source label; verbatim-quote check in code | Trust model-written citations; LLM-only verification | Removes invented pages and filenames by construction, and gives a deterministic hallucination signal. |
 | D5 | Async from the first version (FastAPI + one shared `httpx.AsyncClient`) | Sync first, async later | Serving 25 parallel requests is a requirement, and converting sync code to async later amounts to a rewrite. |
-| D6 | JSON through prompt + Pydantic validation + one repair retry | Provider-specific structured-output modes | Portable across OpenAI-compatible and Anthropic APIs, including small local models. |
+| D6 | JSON through prompt + Pydantic validation + repair and retry | Provider-specific structured-output modes | Portable across OpenAI-compatible and Anthropic APIs, including small local models. |
 | D7 | Benchmark before tuning | Tune by inspection | Changes to chunking, prompts or models are kept only if the numbers improve. |
-| D8 | Sampling settings per model in config (`sampling: {temperature, top_p, seed}`), Qwen3 at 0.6 / 0.95 | Global temperature 0 | Qwen documents that greedy decoding degrades its thinking mode and can cause endless repetition. Each provider has different recommended values, so they live with the model entry; a fixed seed keeps sampled runs comparable. |
+| D8 | Sampling settings per model in config (`sampling: {temperature, top_p, seed}`); answering models at 0.2 with a fixed seed | Global temperature 0 | Each provider has different recommended values, so they live with the model entry; some reasoning models degrade at greedy decoding. A low temperature and a fixed seed keep runs comparable. |
 | D9 | Document 16 marked `uncertain`: citable, flagged in the prompt, never prevails, ranked last | Treat as in force; exclude it | Its status could not be confirmed from the corpus. Excluding it loses content no other document has; trusting it fully risks citing a rule that is no longer current. |
 | D10 | Footnotes removed by page layout (*measured*) | Regex on footnote wording ("Prior to its substitution … read as under") | The regex only knew one document's phrasing. Layout (smaller-than-body font in the lower part of the page) is document-independent. Measured: old-wording markers 42 → 0, page-furniture lines 342 → 84, source recall unchanged at 91.7%. |
 | D11 | Exact-match response cache keyed on normalized scenario + config fingerprint, with single-flight | Semantic (embedding-similarity) cache; no cache | Compliance answers must not be reused for a merely *similar* question. The fingerprint covers prompts, models, sampling, retrieval constants, index and manifest, so any change invalidates old answers. Single-flight makes 25 identical concurrent requests cost one pipeline run. Failures are never cached. |
 | D12 | Gateway: reserve-then-settle cost meter, exact 60 s sliding-window limits, retry with backoff then fall back along a per-step chain | Token bucket; check budget after each call | "Never overspend" only holds if cost is reserved *before* a call at its worst case. A token bucket admits a burst plus refill, up to twice the limit in one minute; a sliding window cannot. |
-| D13 | Optional rerank step, on only when a key is set, with fallback to the unranked selection (*measured*) | Always-on reranker; a local CPU reranker | Search finds every needed page in the top 20 per query but drops some in the cut to 18. A hosted reranker fixed that in 1.5 s; a local one took 16.6 s per request on CPU. End-to-end quality did not improve measurably, so it is opt-in and the service never depends on it. |
+| D13 | Optional rerank step, on only when a key is set, with fallback to the unranked selection (*measured*) | Always-on reranker; a local CPU reranker | Once each query kept its top 80 hits, no reranker variant raised needed-passage recall beyond noise. It is opt-in and the service never depends on it. |
+| D14 | The optimiser's pick is confirmed by five runs on all 29 scenarios before it replaces the current setup, under a rule fixed in advance (*measured*) | Accept the single passing run | One run on 24 scenarios has a spread of about 0.04, so setups 0.03 apart cannot be told apart; the single-run winner is often lucky. |
+| D15 | The claim checker may keep or remove a claim, never rewrite it (*measured*) | Let the checker restate claims | Rewrites changed meanings (15 of 40) and nothing downstream checks the rewritten text. |
 
 ## Running it
 
@@ -194,11 +225,13 @@ uv run python -m compliance_planner.cli optimize --eval eval/scenarios.jsonl --m
 uv run python -m compliance_planner.cli eval --retrieval-only    # minutes, retrieval only
 uv run python -m compliance_planner.cli eval --label my-run      # full end-to-end, judged
 uv run python -m compliance_planner.cli eval --ids s03,s09       # a subset
-uv run python -m compliance_planner.cli judge-sample --report reports/eval/<run>   # 20 verdicts to check by hand
-uv run python -m compliance_planner.cli judge-agreement                             # after filling labels.csv
+uv run python -m compliance_planner.cli judge-sample --report reports/eval/<run> --n 40   # verdicts to check by hand
+uv run python -m compliance_planner.cli judge-agreement --dir reports/judge-check          # after filling labels.csv
+uv run python -m compliance_planner.cli eval-summary reports/eval/<run1> reports/eval/<run2> …   # mean, min, max over runs
 
 # 6. Tests (no model or network needed)
-uv run pytest
+uv run pytest                                  # server tests
+pip install ./client && pytest client/tests    # client tests
 ```
 
 Benchmark reports are written to `reports/eval/<timestamp>-<label>/` (`summary.json` plus per-scenario rows with the full answers).
@@ -232,6 +265,11 @@ The first model is used for every step unless `MODEL_ID` is set. `JUDGE_MODEL_ID
 | `MODELS_CONFIG`, `MODEL_ID`, `JUDGE_MODEL_ID` | Model selection |
 | `EMBEDDING_MODEL` | Embedding model for the index and queries |
 | `DEFAULT_MAX_COST_USD` | Per-request cost cap when a request does not set one |
+| `PER_REQUEST_CAP_USD` | Upper bound on any request's cap; a request may lower it, never raise it |
+| `TOTAL_BUDGET_USD` | Spend limit across all requests of one running service (unset = none) |
+| `SELECTED_CONFIG` | Per-step model file (default `config/selected.yaml`) |
+| `AS_OF_DATE` | Date that decides which rules are in force (default: today) |
+| `MAX_RETRIES`, `RETRY_MAX_DELAY_S`, `RATE_LIMIT_MAX_WAIT_S`, `REQUEST_TIMEOUT_S` | Retries, backoff, how long a call may wait for a rate limit before falling back, and the request deadline |
 | `FRONTEND_DIR` | Built web UI, served at `/` when present (default `frontend/dist`) |
 | `HISTORY_DB` | SQLite file holding answers saved from the web UI (default `data/history.db`) |
 
@@ -250,7 +288,7 @@ The first model is used for every step unless `MODEL_ID` is set. `JUDGE_MODEL_ID
 
 **Reranker.** Set `JINA_API_KEY` to turn on the rerank step (`RERANK_MODEL`, default `jina-reranker-v3.5`). With no key, or if the call fails or times out, the service uses its unranked selection and logs it. `MAX_SOURCES` sets how many passages the draft model receives.
 
-**Provider limits.** The selected understand model (Qwen3.8-27B on Groq) has a low free-tier output limit. When it is refused, the gateway falls back to the next model in `config/selected.yaml` and the request still completes.
+**Provider limits.** The understand model's host has a low free-tier output limit. When a call is refused, the gateway falls back to the next model in `config/selected.yaml` and the request still completes.
 
 ### Web UI
 
@@ -273,7 +311,8 @@ SQLite was chosen over browser storage so history survives a change of browser, 
 
 ```
 config/models.yaml              model registry
-config/selected.yaml            model per step, written by optimize
+config/selected.yaml            model per step, written by optimize; final choice confirmed by five runs
+config/experiments/             fixed setups used as baselines (e.g. Ultra on every step)
 documents/                      the 16 source documents + manifest.yaml (precedence)
 eval/scenarios.jsonl            benchmark scenarios with key points and gold citations
 src/compliance_planner/
@@ -291,7 +330,7 @@ src/compliance_planner/
   history.py                    SQLite store for answers saved from the web UI
 frontend/                       web UI (React + Vite + Tailwind), built to frontend/dist
 client/                         Python client library
-docs/                           write-up (PDF), engineering log, benchmark history, images
-reports/                        model-search tables and evaluation runs
+docs/                           write-up (PDF), engineering log, benchmark history, images, diagram source
+reports/                        model-search tables, evaluation runs, judge check, token measurements
 tests/                          unit and API tests (fake model, fake index)
 ```

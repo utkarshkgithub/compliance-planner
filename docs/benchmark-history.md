@@ -146,3 +146,7 @@ The proposed replacement:
 - Take the cited page from where the quote actually falls.
 
 It will be kept only if source recall and accuracy improve on this benchmark.
+
+## Scoring correction: forbidden statements asked separately
+
+The judge was first asked about forbidden statements in the same list as key points, and marked them as made when the answer said the opposite (for example, an answer saying "do not match orders internally" was penalised for "the broker may match orders internally"). They are now asked in a separate call: "does the answer assert this?". The formula did not change. The eight earlier runs were re-judged on that one question only, with their saved answers and all other verdicts kept; this moved the no-reranker mean of the first three runs from 0.764 to 0.788. All 28 changed flags were read by hand: 22 were clearly right, 3 debatable, 1 defensible and 2 wrong against the answer; none was overridden. The original and re-judged folders are both in `reports/eval/`. The last two no-reranker runs also include the "relied on" sentence described under Choices.
