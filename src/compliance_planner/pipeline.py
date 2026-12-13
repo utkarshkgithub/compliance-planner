@@ -492,28 +492,7 @@ class Planner:
                 continue
             chosen.append(c)
             used += len(c.text)
-        return self._amendments_after_amended(chosen)
-
-    def _amendments_after_amended(self, chosen: list[Chunk]) -> list[Chunk]:
-        """Put each selected passage of an in-force amending document straight after the first selected
-        passage of the document it amends, so the draft reads the change next to the rule it changes."""
-        amenders = {
-            c.doc: [a.by for a in self._manifest.docs[c.doc].amended_by if self._manifest.in_force(a.by)]
-            for c in chosen if c.doc in self._manifest.docs
-        }
-        ordered: list[Chunk] = []
-        placed: set[str] = set()
-        for c in chosen:
-            if c.id in placed:
-                continue
-            ordered.append(c)
-            placed.add(c.id)
-            for by in amenders.get(c.doc, ()):
-                for x in chosen:
-                    if x.doc == by and x.id not in placed:
-                        ordered.append(x)
-                        placed.add(x.id)
-        return ordered
+        return chosen
 
     def _passage_header(self, label: str, c: Chunk) -> str:
         pages = f"pages {c.page}-{c.pages[-1]}" if c.page_starts else f"page {c.page}"
@@ -521,16 +500,7 @@ class Planner:
         return f"[{label}] {c.doc}, {pages} | {self._manifest.annotation(c.doc)}{heading}"
 
     def _format_sources(self, sources: list[Chunk]) -> str:
-        blocks = []
-        for i, c in enumerate(sources, start=1):
-            prev = sources[i - 2] if i > 1 else None
-            note = ""
-            if prev is not None and prev.doc in self._manifest.docs and any(
-                a.by == c.doc for a in self._manifest.docs[prev.doc].amended_by
-            ):
-                note = f"\nThis passage comes from a later document that changes S{i - 1}; where they differ, this one applies."
-            blocks.append(f"{self._passage_header(f'S{i}', c)}{note}\n{c.text.strip()}")
-        return "\n\n".join(blocks)
+        return "\n\n".join(f"{self._passage_header(f'S{i}', c)}\n{c.text.strip()}" for i, c in enumerate(sources, start=1))
 
     def _verify(self, draft: DraftPlan, sources: list[Chunk]) -> tuple[PlanResponse, list[dict]]:
         by_label = {f"S{i}": c for i, c in enumerate(sources, start=1)}
