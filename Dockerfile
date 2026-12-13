@@ -27,12 +27,14 @@ RUN python -c "import os; from fastembed import TextEmbedding; TextEmbedding(mod
 
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install --no-cache-dir --no-deps .
+RUN pip install --no-cache-dir --no-deps . && pip install --no-cache-dir "pytest>=8.0"
 
 COPY config ./config
 COPY documents ./documents
 COPY eval ./eval
 RUN python -m compliance_planner.cli ingest
+COPY tests ./tests
+COPY optimize.py ./
 COPY --from=frontend /frontend/dist ./frontend/dist
 
 EXPOSE 8000

@@ -58,14 +58,16 @@ arrow(292, 28, 308, 28, { dashed: true });
 box(310, 6, 150, 44, 'Search index', ['BM25 + embeddings'], { r: 22 });
 arrow(385, 52, 385, 95);
 text('passages in force only', 392, 78, 9.6, 'start', '#3a3a3a');
+arrow(462, 34, 628, 95, { dashed: true });
+text('settle open questions', 560, 56, 9.6, 'start', '#3a3a3a');
 
 // request path
 box(4, 98, 76, 46, 'Developer', ['client library']);
 arrow(83, 121, 100, 121, { both: true });
 box(103, 98, 78, 46, 'API server', ['POST /v1/plan']);
 arrow(184, 121, 203, 121, { both: true });
-text('returns plan, not allowed, open questions,', 4, 161, 9.2, 'start', '#3a3a3a');
-text('each with document, page and quote', 4, 173, 9.2, 'start', '#3a3a3a');
+text('returns plan, not allowed, open questions;', 4, 161, 9.2, 'start', '#3a3a3a');
+text('plan and not-allowed cite document, page, quote', 4, 173, 9.2, 'start', '#3a3a3a');
 
 box(206, 98, 110, 46, '1 Understand', ['LLM, up to 6 queries']);
 arrow(318, 121, 328, 121);

@@ -183,18 +183,22 @@ Each decision records the options considered and the reason for the choice. Deci
 ### With Docker
 
 ```bash
-cp .env.example .env                 # add the keys named by api_key_env in config/models.yaml
-docker compose up --build            # builds the index and the web UI; serves http://localhost:8000
-curl -s localhost:8000/health
-curl -s localhost:8000/v1/plan -H 'Content-Type: application/json' \
-  -d '{"scenario": "A fintech app wants to place orders for users via a broker API using one shared key."}'
+git clone https://github.com/utkarshkgithub/compliance-planner.git
+cd compliance-planner
+cp .env.example .env              # add the keys named by api_key_env in config/models.yaml, and budgets
+# edit config/models.yaml with your models (optional)
+docker compose up                 # builds the index and the web UI on first run; service on http://localhost:8000
 
-# Optimize and evaluate inside the container (config/ and reports/ are mounted from the host)
-docker compose run --rm api python -m compliance_planner.cli optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5
-docker compose run --rm api python -m compliance_planner.cli eval --label my-run
+curl -X POST localhost:8000/v1/plan -H "Content-Type: application/json" \
+     -d '{"scenario": "A fintech app wants to place orders for users via a broker API using one shared key."}'
+
+docker compose run planner python -m optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5
+docker compose run planner python -m eval.run     # benchmark -> reports/eval/<timestamp>-<label>/
+docker compose run planner pytest                 # server tests
+pip install ./client && pytest client/tests       # client tests
 ```
 
-`config/models.yaml` is mounted into the container, so editing it (or re-running `optimize`) takes effect on the next start without a rebuild. The service starts without any key; a request then fails with an error naming the missing variable.
+`config/` and `reports/` are mounted from the host, so `optimize` writes `config/selected.yaml` and `reports/optimize.csv` there and `config/models.yaml` edits take effect on the next start without a rebuild. After changing code, rebuild with `docker compose up --build`. The service starts without any key; a request then fails with an error naming the missing variable.
 
 ### Without Docker
 
@@ -313,6 +317,7 @@ SQLite was chosen over browser storage so history survives a change of browser, 
 config/models.yaml              model registry
 config/selected.yaml            model per step, written by optimize; final choice confirmed by five runs
 config/experiments/             fixed setups used as baselines (e.g. Ultra on every step)
+optimize.py, eval/run.py        `python -m optimize` and `python -m eval.run` shortcuts for the CLI
 documents/                      the 16 source documents + manifest.yaml (precedence)
 eval/scenarios.jsonl            benchmark scenarios with key points and gold citations
 src/compliance_planner/
