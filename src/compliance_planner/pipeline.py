@@ -15,11 +15,12 @@ from pydantic import BaseModel, ValidationError
 from compliance_planner.cache import ResponseCache, fingerprint
 from compliance_planner.index import Chunk, Index
 from compliance_planner.llm import LLMError, LLMTimeout, ModelConfig, extract_json_object
-from compliance_planner.llm.budget import BudgetExceeded, RequestBudget
-from compliance_planner.llm.gateway import Gateway
+from compliance_planner.llm.budget import RAISE_CAP_HINT, BudgetExceeded, RequestBudget, RequestCapExceeded
+from compliance_planner.llm.gateway import CHARS_PER_TOKEN_WORST_CASE, Gateway, estimate_tokens
 from compliance_planner.precedence import Manifest
 from compliance_planner.rerank import Reranker
 from compliance_planner.schemas import (
+    MAX_SCENARIO_CHARS,
     Citation,
     Decomposition,
     DraftCitation,
@@ -44,6 +45,15 @@ RETRIEVE_RRF_K = 15  # reciprocal-rank constant for fusing across decomposed que
 SCENARIO_QUERY_WEIGHT = 1.5  # the scenario itself counts more than each generated query
 MAX_SOURCES = 40  # upper bound on passages; the character budget below is what normally decides
 SOURCE_CHAR_BUDGET = 24_000  # text given to the draft model (~6k tokens)
+# Each passage's header: "[S12] <file>, pages 11-12 | <precedence note> | section: <title>". The file name and
+# note come from the manifest; this covers the rest, section titles included (the longest is ~100 characters).
+PASSAGE_HEADER_EXTRA_CHARS = 160
+
+# Output allowance per call. The cost cap is sized from these, so the call sites use them too.
+DECOMPOSE_MAX_TOKENS = 1024
+DRAFT_MAX_TOKENS = 8192
+VERIFY_MAX_TOKENS = 2048
+CALL_ATTEMPTS = 2  # a call may be made twice: one repair of invalid JSON, or one shorter retry of a cut-off draft
 
 
 __all__ = ["BudgetExceeded", "Gateway", "ModelOutputError", "Planner", "PlanResult", "chains_for_steps"]
@@ -229,6 +239,16 @@ class Planner:
         self._allowed_docs = {d for d in manifest.docs if manifest.in_force(d)}
         self._cache = cache
         self._decompose_system = _decompose_prompt(index, manifest)
+
+        def tokens(chars: int) -> int:
+            return int(chars / CHARS_PER_TOKEN_WORST_CASE) + 16
+
+        # Largest prompt each call can get, in the gateway's worst-case token estimate.
+        self._decompose_input_tokens = tokens(len(self._decompose_system) + MAX_SCENARIO_CHARS + 100)
+        header = PASSAGE_HEADER_EXTRA_CHARS + max((len(d) + len(manifest.annotation(d)) for d in self._allowed_docs), default=0)
+        self._draft_input_tokens = tokens(len(PLAN_SYSTEM) + MAX_SCENARIO_CHARS + SOURCE_CHAR_BUDGET + header * max_sources + 100)
+        self._support_input_tokens = tokens(len(SUPPORT_SYSTEM)) + DRAFT_MAX_TOKENS  # the claims come from the draft
+        self._resolve_input_tokens = tokens(len(RESOLVE_SYSTEM) + SOURCE_CHAR_BUDGET)  # ~6 passages per open question
         # Identifies who writes the search queries, so saved benchmark queries are not reused across models or prompts.
         self.decompose_fingerprint = fingerprint({"prompt": self._decompose_system, "model": self.chains["decompose"][0]})
         self.config_fingerprint = fingerprint(
@@ -243,6 +263,38 @@ class Planner:
                 "manifest": [manifest.as_of, hashlib.sha256(repr(sorted(manifest.docs.items())).encode()).hexdigest()],
             }
         )
+
+    def _draft_and_checks_usd(self, draft_input_tokens: int, whole_chain: bool) -> float:
+        g = self._gateway
+        return (
+            g.worst_call_usd("plan", draft_input_tokens, DRAFT_MAX_TOKENS, whole_chain)
+            + g.worst_call_usd("verify", self._support_input_tokens, VERIFY_MAX_TOKENS, whole_chain)
+            + g.worst_call_usd("verify", self._resolve_input_tokens, VERIFY_MAX_TOKENS, whole_chain)
+        )
+
+    def answer_cost_bound(self) -> float:
+        """Most one answer can cost with the configured models: the dearest model in each step's chain, the
+        largest prompt each step can build, and every call made twice. The per-request cost cap when
+        DEFAULT_MAX_COST_USD is unset, so a costlier model raises the cap with it."""
+        decompose = self._gateway.worst_call_usd("decompose", self._decompose_input_tokens, DECOMPOSE_MAX_TOKENS, True)
+        return CALL_ATTEMPTS * (decompose + self._draft_and_checks_usd(self._draft_input_tokens, True))
+
+    def checked_answer_usd(self) -> float:
+        """Most one answer costs on each step's first model with no retry: a cap below this refuses requests."""
+        decompose = self._gateway.worst_call_usd("decompose", self._decompose_input_tokens, DECOMPOSE_MAX_TOKENS)
+        return decompose + self._draft_and_checks_usd(self._draft_input_tokens, False)
+
+    def _ensure_checks_affordable(self, ledger: RequestBudget, draft_input_tokens: int) -> None:
+        """Fail before spending: a cap that cannot also pay for the two checks is refused now, rather than
+        paying for a draft and then returning it with its checks skipped."""
+        need = self._draft_and_checks_usd(draft_input_tokens, False)
+        left = ledger.cap_usd - ledger.spent_usd - ledger.reserved_usd
+        if need > left:
+            raise RequestCapExceeded(
+                f"this request's cost cap (${ledger.cap_usd:.4f}) is too low for a checked answer with the configured "
+                f"models: the draft and its two checks may cost up to ${need:.4f} and ${ledger.spent_usd:.4f} is "
+                f"already spent. {RAISE_CAP_HINT}"
+            )
 
     async def run(self, scenario: str, max_cost_usd: float) -> PlanResult:
         """Answer a scenario; identical scenarios under the same configuration are served from cache."""
@@ -274,7 +326,8 @@ class Planner:
                 f"Today's date: {self._manifest.as_of}\n\nScenario:\n{scenario}\n\n"
                 f"SOURCES:\n{self._format_sources(sources)}"
             )
-            draft = await self._call_json("plan", PLAN_SYSTEM, user, DraftPlan, ledger, 8192)
+            self._ensure_checks_affordable(ledger, estimate_tokens(PLAN_SYSTEM) + estimate_tokens(user))
+            draft = await self._call_json("plan", PLAN_SYSTEM, user, DraftPlan, ledger, DRAFT_MAX_TOKENS)
 
             response, dropped = self._verify(draft, sources)
             rejected = await self._check_support(response, dropped, ledger, scenario=scenario, sources=sources)
@@ -313,7 +366,7 @@ class Planner:
         """Scenario -> search queries (the scenario itself is always the first query)."""
         ledger = ledger or RequestBudget(cap_usd=float("inf"))
         decomposition = await self._call_json(
-            "decompose", self._decompose_system, f"Scenario:\n{scenario}", Decomposition, ledger, 1024
+            "decompose", self._decompose_system, f"Scenario:\n{scenario}", Decomposition, ledger, DECOMPOSE_MAX_TOKENS
         )
         return [scenario, *decomposition.queries[:6]]
 
@@ -507,9 +560,11 @@ class Planner:
         text = "\n\n".join(claim_lines)
 
         try:
-            verdicts = await self._call_json("verify", SUPPORT_SYSTEM, text, _Verdicts, ledger, 2048)
+            verdicts = await self._call_json("verify", SUPPORT_SYSTEM, text, _Verdicts, ledger, VERIFY_MAX_TOKENS)
         except (ModelOutputError, BudgetExceeded, LLMError) as exc:
             dropped.append({"kind": "support_check_failed", "reason": type(exc).__name__})
+            log.warning("support check skipped (%s: %s); claims %s unchecked", type(exc).__name__, exc,
+                        "returned" if keep_on_error else "removed")
             if keep_on_error:
                 return list(plan), list(not_allowed), []
             return [], [], [*plan, *not_allowed]
@@ -582,9 +637,10 @@ class Planner:
         )
         user = "ITEMS:\n" + "\n\n".join(blocks) + f"\n\nPASSAGES:\n{passages}"
         try:
-            verdicts = {v.id: v for v in (await self._call_json("verify", RESOLVE_SYSTEM, user, _Resolutions, ledger, 2048)).results}
+            verdicts = {v.id: v for v in (await self._call_json("verify", RESOLVE_SYSTEM, user, _Resolutions, ledger, VERIFY_MAX_TOKENS)).results}
         except (ModelOutputError, BudgetExceeded, LLMError) as exc:
             dropped.append({"kind": "resolve_failed", "reason": type(exc).__name__})
+            log.warning("open-question check skipped (%s: %s); open questions returned as drafted", type(exc).__name__, exc)
             verdicts = {}
         by_label = {label: c for label, c in labelled.values()}
 

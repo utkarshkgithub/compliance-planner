@@ -18,6 +18,16 @@ class BudgetExceeded(Exception):
     pass
 
 
+class RequestCapExceeded(BudgetExceeded):
+    """This request's own cost cap, not the total budget, is what refused the call."""
+
+
+RAISE_CAP_HINT = (
+    "Send a higher max_cost_usd, or raise DEFAULT_MAX_COST_USD and PER_REQUEST_CAP_USD "
+    "(left unset, they are sized from the configured models' prices)."
+)
+
+
 @dataclass
 class RequestBudget:
     cap_usd: float
@@ -58,9 +68,9 @@ class CostMeter:
                 )
                 raise BudgetExceeded("the service's total LLM budget is used up")
             if req.spent_usd + req.reserved_usd + max_cost_usd > req.cap_usd:
-                raise BudgetExceeded(
-                    f"request cap ${req.cap_usd:.4f} would be exceeded "
-                    f"(spent ${req.spent_usd:.4f}, this call up to ${max_cost_usd:.4f})"
+                raise RequestCapExceeded(
+                    f"this request's cost cap (${req.cap_usd:.4f}) is too low for the configured models: the next "
+                    f"model call may cost up to ${max_cost_usd:.4f} and ${req.spent_usd:.4f} is already spent. {RAISE_CAP_HINT}"
                 )
             self.reserved_usd += max_cost_usd
             req.reserved_usd += max_cost_usd

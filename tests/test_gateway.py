@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from compliance_planner.llm import LLMProviderError, LLMRateLimited, LLMRequestError, LLMResponse, LLMTimeout, ModelConfig
-from compliance_planner.llm.budget import BudgetExceeded, CostMeter, RequestBudget
+from compliance_planner.llm.budget import RequestCapExceeded, BudgetExceeded, CostMeter, RequestBudget
 from compliance_planner.llm.gateway import Gateway, NoModelAvailable, RetryPolicy
 from compliance_planner.llm.rate_limiter import SlidingWindowLimiter
 
@@ -153,9 +153,10 @@ def test_models_without_their_api_key_are_skipped(monkeypatch) -> None:
 
 def test_budget_is_checked_before_the_call_and_never_retried() -> None:
     gw, client = _gw([_cfg("a", price=1000.0)], ["a"], {"a": ["ok"]})
-    with pytest.raises(BudgetExceeded, match="request cap"):
+    with pytest.raises(RequestCapExceeded, match=r"cost cap \(\$0\.0100\) is too low") as info:
         _run(gw, RequestBudget(cap_usd=0.01))
     assert client.calls == []  # refused before spending anything
+    assert "DEFAULT_MAX_COST_USD" in str(info.value) and "PER_REQUEST_CAP_USD" in str(info.value)  # says what to raise
 
 
 def test_parallel_load_never_overspends_and_totals_are_exact() -> None:

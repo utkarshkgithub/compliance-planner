@@ -2,6 +2,7 @@
 
 import logging
 import pathlib
+from collections.abc import Callable
 
 from compliance_planner.cache import ResponseCache
 from compliance_planner.config import Settings
@@ -76,7 +77,24 @@ def build_reranker(settings: Settings) -> Reranker:
     )
 
 
-def effective_cap(settings: Settings, requested: float | None) -> float:
-    """A request may lower its cost cap, never raise it above PER_REQUEST_CAP_USD."""
-    asked = settings.default_max_cost_usd if requested is None else requested
-    return min(asked, settings.per_request_cap_usd)
+def effective_cap(settings: Settings, requested: float | None, auto_usd: Callable[[], float]) -> float:
+    """A request may lower its cost cap, never raise it above the ceiling. Unset, DEFAULT_MAX_COST_USD is
+    `auto_usd()` (the most one answer can cost with the configured models) and PER_REQUEST_CAP_USD is the default."""
+    default = settings.default_max_cost_usd if settings.default_max_cost_usd is not None else auto_usd()
+    ceiling = settings.per_request_cap_usd if settings.per_request_cap_usd is not None else default
+    return min(default if requested is None else requested, ceiling)
+
+
+def log_cost_caps(settings: Settings, planner: Planner) -> None:
+    """Say at startup what a request may spend, and warn when a cap set in .env is too low for the models."""
+    cap = effective_cap(settings, None, planner.answer_cost_bound)
+    source = "set" if settings.default_max_cost_usd is not None else "auto: the most one answer can cost with the configured models"
+    log.info("cost cap per request: $%.4f (%s)", cap, source)
+    need = planner.checked_answer_usd()
+    if cap < need:
+        log.warning(
+            "the cost cap ($%.4f) is below what one answer can cost with the configured models (up to $%.4f): "
+            "requests will fail with 402 budget_exceeded. Raise DEFAULT_MAX_COST_USD and PER_REQUEST_CAP_USD, "
+            "or unset them to size the cap from the models' prices.",
+            cap, need,
+        )

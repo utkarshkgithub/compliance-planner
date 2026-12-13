@@ -20,6 +20,7 @@ CSV_COLUMNS = [
     "p95_ms",
     "scenarios_run",
     "search_cost_usd",
+    "cap_refusals",
     "passed",
     "selected",
 ]
@@ -40,6 +41,7 @@ def to_trial(
     accuracy = round(float(summary.get("accuracy_pct") or 0.0) / 100.0, 4)
     halluc = round(float(halluc_pct) / 100.0, 4) if halluc_pct is not None else 0.0
     cost_per_answer = float(summary.get("cost_per_answer_usd") or 0.0)
+    refusals = sum(1 for r in report["rows"] if (r.get("error") or "").startswith("RequestCapExceeded"))
     return TrialResult(
         stage=stage,
         steps=dict(steps),
@@ -51,7 +53,8 @@ def to_trial(
         p95_ms=int(round(p95_s * 1000)),
         scenarios_run=len(report["rows"]),
         search_cost_usd=round(search_cost_usd, 6),
-        passed=float(summary.get("quality_unrounded", quality)) >= min_quality,
+        passed=float(summary.get("quality_unrounded", quality)) >= min_quality and refusals == 0,
+        cap_refusals=refusals,
     )
 
 
@@ -107,6 +110,7 @@ def write_optimize_csv(path: pathlib.Path, outcome: OptimizeOutcome) -> None:
                     "p95_ms": t.p95_ms,
                     "scenarios_run": t.scenarios_run,
                     "search_cost_usd": t.search_cost_usd,
+                    "cap_refusals": t.cap_refusals,
                     "passed": t.passed,
                     "selected": winner_key == (t.stage, t.combo_key()),
                 }

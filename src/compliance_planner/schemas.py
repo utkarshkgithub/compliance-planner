@@ -3,8 +3,11 @@
 from pydantic import BaseModel, Field, field_validator
 
 
+MAX_SCENARIO_CHARS = 4000
+
+
 class PlanRequest(BaseModel):
-    scenario: str = Field(min_length=10, max_length=4000)
+    scenario: str = Field(min_length=10, max_length=MAX_SCENARIO_CHARS)
     max_cost_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
     @field_validator("scenario")

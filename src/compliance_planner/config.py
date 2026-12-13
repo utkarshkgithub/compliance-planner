@@ -32,6 +32,13 @@ def _env_float(name: str, default: str, *, min_val: float = 0.0, positive: bool 
     return val
 
 
+def _env_cap(name: str) -> float | None:
+    """A cost cap in USD, or None when unset, empty or `auto`: then it is sized from the models' prices."""
+    if (os.getenv(name) or "").strip().lower() in ("", "auto"):
+        return None
+    return _env_float(name, "0")
+
+
 def _env_int(name: str, default: str, *, min_val: int = 0) -> int:
     raw = os.getenv(name, default)
     try:
@@ -63,8 +70,8 @@ class Settings:
     selected_config_path: pathlib.Path  # per-step models + fallbacks written by `optimize` (optional)
     embedding_model: str
     fastembed_cache_path: str
-    default_max_cost_usd: float  # used when a request gives no max_cost_usd
-    per_request_cap_usd: float  # hard ceiling; a request may ask for less, never more
+    default_max_cost_usd: float | None  # used when a request gives no max_cost_usd; None: from the models' prices
+    per_request_cap_usd: float | None  # hard ceiling; a request may ask for less, never more; None: the default
     total_budget_usd: float  # process-wide spend limit across all requests
     max_retries: int  # retries per model after the first attempt, before falling back
     retry_max_delay_s: float  # cap on one backoff wait (Retry-After is honoured up to this)
@@ -96,8 +103,8 @@ def load_settings() -> Settings:
         selected_config_path=pathlib.Path(os.getenv("SELECTED_CONFIG", "config/selected.yaml")),
         embedding_model=os.getenv("EMBEDDING_MODEL", "BAAI/bge-base-en-v1.5"),
         fastembed_cache_path=os.getenv("FASTEMBED_CACHE_PATH", "data/fastembed"),
-        default_max_cost_usd=_env_float("DEFAULT_MAX_COST_USD", "0.05"),
-        per_request_cap_usd=_env_float("PER_REQUEST_CAP_USD", "0.10"),
+        default_max_cost_usd=_env_cap("DEFAULT_MAX_COST_USD"),
+        per_request_cap_usd=_env_cap("PER_REQUEST_CAP_USD"),
         total_budget_usd=_env_float("TOTAL_BUDGET_USD", "inf", allow_inf=True),
         max_retries=_env_int("MAX_RETRIES", "2"),
         retry_max_delay_s=_env_float("RETRY_MAX_DELAY_S", "30"),

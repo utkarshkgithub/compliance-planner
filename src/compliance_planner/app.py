@@ -24,7 +24,7 @@ from compliance_planner.llm import (
 from compliance_planner.llm.gateway import NoModelAvailable
 from compliance_planner.pipeline import BudgetExceeded, ModelOutputError
 from compliance_planner.schemas import HistoryEntry, HistoryItem, HistorySave, PlanRequest, PlanResponse
-from compliance_planner.service import build_planner, effective_cap
+from compliance_planner.service import build_planner, effective_cap, log_cost_caps
 
 log = logging.getLogger(__name__)
 request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
@@ -52,6 +52,7 @@ async def lifespan(app: FastAPI):
     async with LLMClient() as llm:
         app.state.settings = settings
         app.state.planner = build_planner(settings, llm)
+        log_cost_caps(settings, app.state.planner)
         app.state.history = HistoryStore(settings.history_db_path)
         _mount_frontend(app, settings.frontend_dir)
         yield
@@ -142,8 +143,9 @@ def health() -> dict[str, str]:
 
 @app.post("/v1/plan", response_model=PlanResponse)
 async def plan(req: PlanRequest, request: Request, response: Response) -> PlanResponse:
-    cap = effective_cap(request.app.state.settings, req.max_cost_usd)
-    result = await request.app.state.planner.run(req.scenario, cap)
+    planner = request.app.state.planner
+    cap = effective_cap(request.app.state.settings, req.max_cost_usd, lambda: planner.answer_cost_bound())
+    result = await planner.run(req.scenario, cap)
     response.headers["X-Cache"] = "hit" if result.cached else "miss"
     if result.dropped:
         log.info("verification removed %d item(s) request_id=%s: %s", len(result.dropped), request_id_var.get(), result.dropped)

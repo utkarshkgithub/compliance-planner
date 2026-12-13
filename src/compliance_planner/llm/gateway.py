@@ -197,6 +197,11 @@ class Gateway:
         assert last is not None
         raise last
 
+    def worst_call_usd(self, step: str, input_tokens: int, max_tokens: int, whole_chain: bool = False) -> float:
+        """What a call of this size reserves: on the step's first usable model, or the dearest in its chain."""
+        chain = [cfg for cfg in self.chain(step) if self.usable(cfg)] or self.chain(step)
+        return max(cfg.cost_usd(input_tokens + self._input_overhead[cfg.id], max_tokens) for cfg in (chain if whole_chain else chain[:1]))
+
     def _capped(self, cfg: ModelConfig, budget: RequestBudget, keep_half: bool) -> ModelConfig:
         """The model's own timeout, shortened so a call cannot outlive the request. The first model of a
         chain that has a fallback gets at most half of the time left; the fallback gets the rest."""

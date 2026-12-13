@@ -50,7 +50,7 @@ def cmd_ask(args: argparse.Namespace) -> None:
     async def go():
         async with LLMClient() as llm:
             planner = build_planner(s, llm)
-            return await planner.run(args.scenario, effective_cap(s, args.max_cost_usd))
+            return await planner.run(args.scenario, effective_cap(s, args.max_cost_usd, planner.answer_cost_bound))
 
     result = asyncio.run(go())
     if args.show_sources:
@@ -111,7 +111,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
 
                 before = dict(planner.rerank_stats)
                 report["end_to_end"] = await ev.evaluate_end_to_end(
-                    planner, llm, models[judge_id], manifest, scenarios, s.default_max_cost_usd, on_row=progress,
+                    planner, llm, models[judge_id], manifest, scenarios, effective_cap(s, None, planner.answer_cost_bound), on_row=progress,
                     done_rows=done_rows,
                 )
                 report["judge_model"] = judge_id
@@ -172,7 +172,7 @@ def cmd_cache_bench(args: argparse.Namespace) -> None:
     async def go() -> dict:
         async with LLMClient() as llm:
             planner = build_planner(s, llm, use_cache=True)
-            return await ev.evaluate_cache(planner, scenarios, burst, args.concurrency, s.default_max_cost_usd)
+            return await ev.evaluate_cache(planner, scenarios, burst, args.concurrency, effective_cap(s, None, planner.answer_cost_bound))
 
     report = asyncio.run(go())
     report["summary"]["model"] = s.model_id
@@ -208,7 +208,7 @@ def cmd_load_bench(args: argparse.Namespace) -> None:
         async with LLMClient() as llm:
             gateway = Gateway(models, {step: chain for step in ("decompose", "plan", "verify")}, llm, CostMeter(s.total_budget_usd), policy)
             planner = build_planner(settings, llm, use_cache=False, gateway=gateway)
-            return await ev.evaluate_load(planner, gateway, scenarios, args.concurrency, effective_cap(s, None))
+            return await ev.evaluate_load(planner, gateway, scenarios, args.concurrency, effective_cap(s, None, planner.answer_cost_bound))
 
     report = asyncio.run(go())
     report["summary"]["primary_timeout_s"] = args.primary_timeout_s
@@ -264,6 +264,7 @@ def cmd_optimize(args: argparse.Namespace) -> None:
                 llm=llm,
                 policy=retry_policy(s),
                 request_timeout_s=s.request_timeout_s,
+                request_cap=lambda planner: effective_cap(s, None, planner.answer_cost_bound),
                 sample_size=args.sample_size,
                 concurrency=args.concurrency,
                 exclude_ids=exclude,

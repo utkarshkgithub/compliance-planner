@@ -31,12 +31,17 @@ async def optimize_models(
     llm: LLMClient | None = None,
     policy: RetryPolicy = RetryPolicy(),
     request_timeout_s: float = 300.0,
+    request_cap: Callable[[Planner], float] | None = None,
     sample_size: int = 6,
     concurrency: int = 4,
     exclude_ids: set[str] | None = None,
     on_trial: Callable[[TrialResult], None] | None = None,
 ) -> OptimizeOutcome:
-    """Search per-step model combinations under `budget_usd` and pick the cheapest hitting `min_quality`."""
+    """Search per-step model combinations under `budget_usd` and pick the cheapest hitting `min_quality`.
+
+    `request_cap` gives the per-request cost cap the service would apply to a trial's planner. Each trial
+    answers under it, so a combination the service would refuse cannot pass (default: no per-request cap
+    beyond the search budget)."""
     if budget_usd <= 0:
         raise ValueError(f"budget_usd must be > 0, got {budget_usd}")
     if not 0.0 <= min_quality <= 1.0:
@@ -68,7 +73,7 @@ async def optimize_models(
             judge,
             manifest,
             subset,
-            max_cost_usd=budget_usd,
+            max_cost_usd=request_cap(planner) if request_cap else budget_usd,
             concurrency=concurrency,
             meter=meter,
             stop_on_budget=True,

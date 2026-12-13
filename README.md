@@ -201,6 +201,8 @@ docker compose run planner pytest                 # server tests
 pip install ./client && pytest client/tests       # client tests
 ```
 
+`optimize` answers every trial under the cost cap the service would apply to that combination. A combination with any answer refused by the cap cannot be selected, and `reports/optimize.csv` counts those answers in `cap_refusals`, so `optimize` never picks a model the service would then refuse.
+
 `config/` and `reports/` are mounted from the host, so `optimize` writes `config/selected.yaml` and `reports/optimize.csv` there and `config/models.yaml` edits take effect on the next start without a rebuild. After changing code, rebuild with `docker compose up --build`. The service starts without any key; a request then fails with an error naming the missing variable.
 
 ### Without Docker
@@ -334,8 +336,8 @@ If `selected.yaml` names a model that `models.yaml` does not define, it is ignor
 | `INDEX_DIR` | Location of the built index |
 | `MODELS_CONFIG`, `MODEL_ID`, `JUDGE_MODEL_ID` | Model selection |
 | `EMBEDDING_MODEL` | Embedding model for the index and queries |
-| `DEFAULT_MAX_COST_USD` | Per-request cost cap when a request does not set one |
-| `PER_REQUEST_CAP_USD` | Upper bound on any request's cap; a request may lower it, never raise it |
+| `DEFAULT_MAX_COST_USD` | Per-request cost cap when a request does not set one. Unset or `auto` (the default): the most one answer can cost with the configured models (the dearest model of each step's chain, the largest prompt each step can build, every call made twice), so a costlier model works without changing it. It is logged at startup: $0.17 with the models above, $0.64 with the Anthropic example on every step, against a real cost of about $0.019 and $0.11 per answer. A number fixes it; the service warns at startup when that is below what one answer can cost |
+| `PER_REQUEST_CAP_USD` | Upper bound on any request's cap; a request may lower it, never raise it. Unset: the default cap |
 | `TOTAL_BUDGET_USD` | Spend limit across all requests of one running service (unset = none) |
 | `SELECTED_CONFIG` | Per-step model file (default `config/selected.yaml`) |
 | `AS_OF_DATE` | Date that decides which rules are in force (default: today) |
@@ -353,7 +355,7 @@ If `selected.yaml` names a model that `models.yaml` does not define, it is ignor
 | Status | `type` | When |
 |---|---|---|
 | 422 | `invalid_request` | Bad input |
-| 402 | `budget_exceeded` | The request cost cap was reached |
+| 402 | `budget_exceeded` | The request's cost cap cannot pay for the next model call, or for the draft and its two checks (refused before the draft is paid for, never returned unchecked), or `TOTAL_BUDGET_USD` is used up. The message names the setting to raise |
 | 429 | `rate_limited` | The provider rate-limited the call |
 | 502 | `upstream_error`, `upstream_rejected`, `model_output_invalid` | Provider failure, rejected request, or unusable model output after one repair attempt |
 | 504 | `upstream_timeout` | The provider timed out |

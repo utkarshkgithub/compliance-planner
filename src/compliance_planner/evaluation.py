@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from compliance_planner.index import Chunk
 from compliance_planner.llm import LLMClient, LLMError, ModelConfig, extract_json_object
-from compliance_planner.llm.budget import BudgetExceeded, CostMeter, RequestBudget
+from compliance_planner.llm.budget import BudgetExceeded, CostMeter, RequestBudget, RequestCapExceeded
 from compliance_planner.pipeline import Planner, PlanResult
 from compliance_planner.precedence import Manifest
 from compliance_planner.schemas import OpenQuestion, PlanResponse
@@ -324,7 +324,7 @@ async def evaluate_end_to_end(
             try:
                 result: PlanResult = await planner.run(s.scenario, max_cost_usd)
             except BudgetExceeded as exc:
-                if stop_on_budget:
+                if stop_on_budget and not isinstance(exc, RequestCapExceeded):  # a refused request is a failed answer
                     raise
                 row = _failed_row(s, exc)
                 if on_row:

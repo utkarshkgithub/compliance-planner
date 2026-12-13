@@ -22,6 +22,7 @@ class TrialResult:
     scenarios_run: int
     search_cost_usd: float
     passed: bool
+    cap_refusals: int = 0  # answers the per-request cost cap refused; any refusal means the trial cannot pass
 
     def combo_key(self) -> tuple[str, str, str]:
         return (self.steps["decompose"], self.steps["plan"], self.steps["verify"])
@@ -47,5 +48,7 @@ def rank_passing_key(trial: TrialResult) -> tuple[float, int, float]:
     return (trial.cost_per_answer_usd, trial.p95_ms, -trial.quality)
 
 
-def rank_best_effort_key(trial: TrialResult) -> tuple[float, float, int]:
-    return (-trial.quality, trial.cost_per_answer_usd, trial.p95_ms)
+def rank_best_effort_key(trial: TrialResult) -> tuple[bool, float, float, int]:
+    # A trial whose answers the cost cap refused looks free (nothing was spent): rank it last, so the
+    # best effort is never a model the service would refuse.
+    return (trial.cap_refusals > 0, -trial.quality, trial.cost_per_answer_usd, trial.p95_ms)
