@@ -660,8 +660,21 @@ class Planner:
 _SOURCE_LABEL_RE = re.compile(r"\bS(\d{1,3})\b")
 
 
+def short_document_name(filename: str) -> str:
+    """"03_NSE_2025-05-05_Implementation-Standards.pdf" -> "NSE Implementation Standards".
+
+    Same rule as describeDocument in frontend/src/lib/format.ts, so answers and the web UI agree."""
+    parts = re.sub(r"^\d+_", "", pathlib.Path(filename).stem).split("_")
+    issuer = parts.pop(0) if len(parts) > 1 and re.fullmatch(r"[A-Z]{2,6}", parts[0]) else None
+    dates = [i for i, p in enumerate(parts) if re.fullmatch(r"\d{4}-\d{2}(-\d{2})?", p)]
+    if dates:
+        del parts[dates[0]]
+    title = " ".join(parts).replace("-", " ")
+    return f"{issuer} {title}" if issuer else title
+
+
 def name_source_labels(response: PlanResponse, sources: Sequence[Chunk], manifest: Manifest) -> None:
-    """Replace the draft's source labels (S1, S2…) left in free text with the document and page they stand for.
+    """Replace the draft's source labels (S1, S2…) left in free text with the short document name and page.
 
     The labels exist only inside the prompt; a reader of the answer cannot resolve them."""
 
@@ -670,7 +683,7 @@ def name_source_labels(response: PlanResponse, sources: Sequence[Chunk], manifes
         if not 1 <= i <= len(sources):
             return m.group(0)
         c = sources[i - 1]
-        return f"{manifest.docs[c.doc].title}, p. {c.page}"
+        return f"{short_document_name(c.doc)}, p. {c.page}"
 
     def sub(text: str) -> str:
         return _SOURCE_LABEL_RE.sub(name, text)

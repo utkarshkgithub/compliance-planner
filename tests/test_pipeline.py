@@ -365,7 +365,7 @@ def test_source_labels_in_text_are_replaced_with_document_and_page() -> None:
         usage=Usage(),
     )
     name_source_labels(resp, [C_CRITERIA, C_CORR], MANIFEST)
-    corr, crit = MANIFEST.docs[CORRIGENDUM].title, MANIFEST.docs[CRITERIA].title
+    corr, crit = "NSE Corrigendum", "NSE Annexure 2 Empanelment Criteria"
     assert resp.plan[0].why == f"{corr}, p. 2 says so; see also {crit}, p. 1 and SEBI rules."
     assert resp.not_allowed[0].what == f"Skip ISO ({corr}, p. 2)."
     assert resp.open_questions[0].question == "What if S9 applies?"  # no such source: left as is
