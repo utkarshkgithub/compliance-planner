@@ -123,7 +123,7 @@ class Gateway:
         """`skip`: models the caller already found unusable for this request (e.g. invalid output)."""
         chain = [cfg for cfg in self.chain(step) if self.usable(cfg) and cfg.id not in skip]
         if not chain:
-            missing = [cfg.api_key_env for cfg in self.chain(step)]
+            missing = list(dict.fromkeys(cfg.api_key_env for cfg in self.chain(step)))
             raise NoModelAvailable(f"step {step!r}: no usable model; set one of the env vars {missing}")
 
         base_in = estimate_tokens(system) + estimate_tokens(user)
