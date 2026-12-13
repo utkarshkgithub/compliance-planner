@@ -23,7 +23,7 @@ Every plan step and every "not allowed" item carries a citation: document, page 
 | 1. Understand | The scenario is split into up to 6 focused search queries. | Yes, a mid-size one (Qwen3.8-27B) |
 | 2. Retrieve | Keyword search (BM25) and embedding search run for every query; each passage is searched together with the titles of the clauses above it. The top 80 hits of each query are fused, and the best passages are kept up to 24,000 characters (about 33). Superseded documents are never searched. | No |
 | 3. Draft | The model writes the three lists from those passages only, citing each by its label (S1, S2…) with a short quote. | Yes, the strongest one (Nemotron Ultra) |
-| 4. Verify | Code turns each label into a document and page and checks that the quote really is on that page. A model then checks that each quote supports its claim; unsupported claims are removed. Each open question is searched again and settled only if a passage that names its subject answers it. | Code, then the strongest model |
+| 4. Verify | Code turns each label into a document and page and checks that the quote really is on that page. A model then checks that each quote supports its claim; unsupported claims are removed. Each open question is searched again and settled only if a passage that names its subject answers it. Code checks that "registered or empanelled with X" matches the party the cited page names. A last call keeps only open questions the documents leave unanswered. | Code, then the strongest model |
 
 Every model call goes through one gateway that enforces rate limits, retries, timeouts, fallback to another model, and a hard cost cap per request.
 
@@ -75,6 +75,30 @@ The judge itself was checked: the author compared 40 of its verdicts from the fi
 
 Quality is accuracy × (1 − hallucination rate).
 
+### After the review: the three example questions
+
+Nubra's review asked that s01–s03 be right in every run and that open questions hold only points the documents leave open. Three changes followed, each general (none names a scenario fact); the average cost per answer went down, not up:
+
+- **Open-question filter.** One extra call sorts each open question into: the documents answer it, it asks for a referenced form, it is a value a named party sets, it is a fact about the scenario, or it is a real gap. Only real gaps stay.
+- **"Registered or empanelled with whom" check, in code.** If a claim says "empanelled with the broker" and the cited page names only the exchange, the party is corrected and the page's sentence is quoted.
+- **Later amendments carried into summary documents.** The 2026 operating guide repeats older circulars word for word; its passages now carry the later amendment note too.
+
+Five development runs of s01–s03 on the current code against the same scenarios in the five final runs, same judge:
+
+| s01–s03, 5 runs each | Before | After |
+|---|---|---|
+| Open questions, all 15 answers | 49 | **3** |
+| Open questions in s02 | 19 | **0** |
+| s03 says the exchange empanels the algo provider | 2 of 5 | **5 of 5** |
+| Cost per answer | $0.0251 | **$0.0244** |
+| Median time per answer | 104 s | **87 s** |
+| Quality: s01 / s02 / s03 | 1.00 / 1.00 / 0.55 | 1.00 / 0.92 / 0.25 |
+| s03 says each end user must give a static IP | 3 of 5 | 3 of 5 |
+
+**What it means.** The false open questions are nearly gone: each of the 46 removed was answered by the documents, asked for an annex's contents, asked for a value the documents leave to the exchange or broker, or asked about the scenario itself. One settled point is still raised as open in 1 of 15 answers, as before. Answers got cheaper and faster, because the step that settles open questions now has almost nothing left to settle. The empanelment error is fixed in every run. On replays of saved answers from the other tuning scenarios, the filter kept 17 of the 19 real open points (the 2 others were never raised as questions), and 4 of 4 in the held-out scenario that expects one.
+
+**What it does not fix.** s03 still applies the static-IP rule to the app's users in 3 of 5 runs, and in 2 runs says the fintech needs its own SEBI registration; its score fell because the draft also left out the principal-and-agent point more often. The new checks changed nothing in those answers: the draft varies. The headline table above was measured before these changes and was not re-run.
+
 ## Cost per answer, before and after
 
 Same 29 scenarios, same judge, cost recorded per step in every run.
@@ -106,7 +130,9 @@ Each row is a question we tested, on the 24 tuning scenarios unless noted, with 
 | Does model "thinking" help? | With a 2,000-token thinking budget: +0.014, 42% more output tokens, about 60% slower. Uncapped thinking overran the output limit and broke the JSON. | Not adopted. |
 | Should the draft prompt ask for everything, or for what decides the case? | "Put the deciding requirements first": 0.790 against 0.769. | Kept; the gain is small. |
 | Does the answer say which document it relied on? | The prompt asks for it, but the model left it out in every run of the two scenarios that test it most directly. Code now adds the sentence from the manifest whenever a cited document replaces or amends another. | Adopted: the task requires it, and it costs nothing. |
-| Sampling settings? | Answering models run at temperature 0.2 with a fixed seed (Nemotron, Qwen), the judge at 0. | Kept; it narrows, but does not remove, run-to-run spread. |
+| Sampling settings? | The answering models ran at temperature 0.2 with a fixed seed; after the review the understand and draft models run at 0, the judge already did. | Temperature 0 kept; s03 still varies between runs, so the provider is not fully deterministic. |
+| Can a model catch wrong-party claims after the draft? | After the review: one call checking every claim's parties caught the static-IP error in about 1 of 3 live runs, and rewrote two correct steps into the wrong form. | Removed. |
+| Does putting the amending passage next to the amended one help? | The later document's passage placed straight under the passage it changes, with a note: the static-IP error rose from 3 of 5 to 5 of 5 runs. | Reverted. |
 
 **The chosen setup.** Qwen3.8-27B for understanding, Nemotron Ultra for drafting and for the claim check, about 33 passages, reranker off. It averages quality 0.834 at $0.0186 per answer, the same cost as Ultra on every step at higher quality.
 
@@ -116,7 +142,7 @@ The search that chose these models is `reports/optimize.csv` (8 combinations). E
 
 ## What limits quality, and how to improve it
 
-1. **Wrong-party claims.** In s03 the draft applies the general rule "clients must provide a static IP" to the users of a vendor's app, where the vendor's IP applies and document 12 limits client static IPs to investors who write their own algos. All needed passages reach the model; the quote is real, so neither the quote check nor the support check sees the wrong party. Next step: a party check per claim ("does this rule apply to this party?") that may only keep or remove, tested on every scenario.
+1. **Wrong-party claims.** In s03 the draft applies the general rule "clients must provide a static IP" to the users of a vendor's app, where the vendor's IP applies and document 12 limits client static IPs to investors who write their own algos. All needed passages reach the model; the quote is real, so neither the quote check nor the support check sees the wrong party. Fixed where code can decide it ("empanelled with whom", now right in every run). For the static IP, a warning on the passage, a model checking every claim's party, and reordering passages all failed (see Choices). A model check per claim adds cost and its own errors, and removing the claim still leaves the right party unsaid. The next step is in the draft itself: tell it which reader each rule addresses (a client writing its own algo, or a vendor's users) as data in the manifest, as the amendment notes already are.
 2. **The draft model omits facts it has in front of it,** e.g. s21's generic algo ID, missed in all 5 runs with its passage retrieved. Next step: a pass that looks for missing requirements, every addition going through the quote and support checks.
 3. **Answers vary from run to run:** the same setup scored 0.778 to 0.875. Setups should be compared scenario by scenario with a confidence bound, and `optimize` should run the five-run confirmation itself.
 4. **Latency is about 66 s per answer.** Drafting dominates. Streaming the answer would help.
