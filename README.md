@@ -109,10 +109,11 @@ Same 29 scenarios, same judge, cost recorded per step in every run.
 | Draft | $0.0137 | $0.0132 |
 | Verify | $0.0041 | $0.0041 |
 | **Total per answer** | **$0.0186** (quality 0.805) | **$0.0186** (quality 0.834) |
+| Total with Qwen3.8-27B at its OpenRouter price (what-if, below) | – | $0.0176 (−5%) |
 
 **What drove it.** The draft step is 71% of the cost and needs the strongest model in every setup that passed. Qwen3.8-27B for understanding costs $0.0004 more than Ultra; the search chose it, but on single runs the gain is within noise. Verification is where money could be saved: Nemotron Nano cuts it to $0.0005 and an answer to $0.0155 (−17%), but over five runs it made 7 forbidden statements against 4, mostly wrong-party claims in s03, so the saving was spent on correctness.
 
-**With OpenRouter pricing.** Qwen3.8-27B is listed on OpenRouter from DeepInfra at $0.15 / $1.875 per million tokens (13 Dec 2026). The understand step uses about 1,200 input and 71 output tokens per answer (`reports/pricing/understand-step-tokens.jsonl`), so at that price it costs $0.0003 instead of $0.0012, and an answer about **$0.0176 (−5% against Ultra on every step)**. This is a repricing of measured tokens, not a separate run.
+**With OpenRouter pricing.** Qwen3.8-27B is listed on OpenRouter from DeepInfra at $0.15 / $1.875 per million tokens (13 Dec 2026). The understand step uses about 1,200 input and 71 output tokens per answer (`reports/pricing/understand-step-tokens.jsonl`), so at that price it costs $0.0003 instead of $0.0012, and an answer about **$0.0176 at OpenRouter's price (−5% against Ultra on every step)**. This is a repricing of measured tokens, not a separate run; the runs themselves paid $0.0186.
 
 ## Choices we made
 
