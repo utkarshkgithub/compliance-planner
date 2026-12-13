@@ -149,28 +149,6 @@ stating only what that quote supports.
 Return only JSON: {"results": [{"id": 1, "settled": true, "subject": "...", "source": "P2", "quote": "...", \
 "answer": "..."}, {"id": 2, "settled": false}]}"""
 
-PARTY_CHECK_SYSTEM = """You check who does what in a compliance answer about Indian SEBI and NSE rules. \
-For each numbered claim you get the claim and the quotes it cites, each with its document's \
-precedence note.
-
-Check only the parties in these roles: who must act; with whom it registers or is empanelled; who \
-approves or permits; who provides or owns a resource; who hosts; who is principal and who is agent.
-Report a mismatch only when:
-- the claim gives one of these roles to a different party than the quotes do, or merges two quotes \
-about different parties into one duty;
-- the claim says with whom a party registers or is empanelled, or who approves or permits it, and \
-no quote names that party in that role; or
-- the claim applies a rule to people in the scenario whom the quote's rule does not cover, \
-including when a precedence note says a later document narrowed that rule to other people.
-Do not report anything else: not added or missing details, timing, formats, documents, wording, or \
-which document has more authority.
-
-For each mismatch, give a corrected claim stating only what the quotes and notes support for the \
-parties in the scenario, in the same form as the claim (for a "Not allowed: ... Alternative: ..." \
-claim, keep both parts).
-Return only JSON: {"results": [{"id": 1, "mismatch": false}, {"id": 2, "mismatch": true, \
-"problem": "...", "corrected": "..."}]}"""
-
 OPEN_FILTER_SYSTEM = """You review the open questions at the end of a compliance answer about Indian \
 SEBI and NSE rules. An open question must be a point where the rules themselves are silent or \
 contradict each other on something the scenario needs. You get the scenario, the answer's plan and \
@@ -249,17 +227,6 @@ class _Resolutions(BaseModel):
     results: list[_Resolution]
 
 
-class _PartyVerdict(BaseModel):
-    id: int
-    mismatch: bool = False
-    problem: str = ""
-    corrected: str = ""
-
-
-class _PartyVerdicts(BaseModel):
-    results: list[_PartyVerdict]
-
-
 class _QuestionType(BaseModel):
     id: int
     type: str
@@ -290,8 +257,8 @@ class Planner:
         max_sources: int = MAX_SOURCES,
         answer_checks: bool = False,
     ) -> None:
-        # The party check and the open-question filter (two more verify calls). The service and the
-        # benchmark turn them on; unit tests that script every model reply leave them off.
+        # The open-question filter (one more verify call). The service and the benchmark turn it on;
+        # unit tests that script every model reply leave it off.
         self._answer_checks = answer_checks
         self._request_timeout_s = request_timeout_s
         self._reranker = reranker if reranker is not None and reranker.active else None
@@ -317,15 +284,14 @@ class Planner:
         self._draft_input_tokens = tokens(len(PLAN_SYSTEM) + MAX_SCENARIO_CHARS + SOURCE_CHAR_BUDGET + header * max_sources + 100)
         self._support_input_tokens = tokens(len(SUPPORT_SYSTEM)) + DRAFT_MAX_TOKENS  # the claims come from the draft
         self._resolve_input_tokens = tokens(len(RESOLVE_SYSTEM) + SOURCE_CHAR_BUDGET)  # ~6 passages per open question
-        # The party check sees every claim with its quotes and precedence notes; the filter the whole answer.
-        self._party_input_tokens = tokens(len(PARTY_CHECK_SYSTEM) + MAX_SCENARIO_CHARS + header * max_sources) + DRAFT_MAX_TOKENS
+        # The open-question filter sees the whole answer.
         self._filter_input_tokens = tokens(len(OPEN_FILTER_SYSTEM) + MAX_SCENARIO_CHARS) + DRAFT_MAX_TOKENS
         self._page_chunks: dict[tuple[str, int], list[Chunk]] | None = None
         # Identifies who writes the search queries, so saved benchmark queries are not reused across models or prompts.
         self.decompose_fingerprint = fingerprint({"prompt": self._decompose_system, "model": self.chains["decompose"][0]})
         self.config_fingerprint = fingerprint(
             {
-                "prompts": [self._decompose_system, PLAN_SYSTEM, SUPPORT_SYSTEM, RESOLVE_SYSTEM, PARTY_CHECK_SYSTEM, OPEN_FILTER_SYSTEM],
+                "prompts": [self._decompose_system, PLAN_SYSTEM, SUPPORT_SYSTEM, RESOLVE_SYSTEM, OPEN_FILTER_SYSTEM],
                 "models": {
                     s: [[m.id, m.api, m.base_url, m.model, m.sampling(), m.extra_body] for m in gateway.chain(s)] for s in STEPS
                 },
@@ -343,9 +309,7 @@ class Planner:
             + g.worst_call_usd("verify", self._support_input_tokens, VERIFY_MAX_TOKENS, whole_chain)
             + g.worst_call_usd("verify", self._resolve_input_tokens, VERIFY_MAX_TOKENS, whole_chain)
             + (
-                g.worst_call_usd("verify", self._party_input_tokens, VERIFY_MAX_TOKENS, whole_chain)
-                + g.worst_call_usd("verify", self._support_input_tokens, VERIFY_MAX_TOKENS, whole_chain)  # corrections re-checked
-                + g.worst_call_usd("verify", self._filter_input_tokens, VERIFY_MAX_TOKENS, whole_chain)
+                g.worst_call_usd("verify", self._filter_input_tokens, VERIFY_MAX_TOKENS, whole_chain)
                 if self._answer_checks else 0.0
             )
         )
@@ -414,7 +378,6 @@ class Planner:
             await self._resolve(response, dropped, ledger)
             fix_registration_parties(response, self._chunks_of_page, dropped)
             if self._answer_checks:
-                await self._check_parties(response, dropped, ledger, scenario=scenario, sources=sources)
                 await self._filter_open_questions(response, dropped, ledger, scenario)
             self._name_relied_on(response)
             name_source_labels(response, sources, self._manifest)
@@ -696,68 +659,6 @@ class Planner:
                 for pg in pages:
                     self._page_chunks.setdefault((ch.doc, pg), []).append(ch)
         return self._page_chunks.get((document, page), [])
-
-    async def _check_parties(
-        self, response: PlanResponse, dropped: list[dict], ledger: RequestBudget, *, scenario: str, sources: Sequence[Chunk]
-    ) -> None:
-        """Claims that give a role to the wrong party, or apply a rule a later document narrowed to other
-        people, are replaced by the checker's correction; the corrections then pass the support check again
-        and are removed if they fail it. If the check itself fails, the answer is left as it is."""
-        items: list[PlanStep | NotAllowed] = [*response.plan, *response.not_allowed]
-        if not items:
-            return
-        blocks = []
-        for i, it in enumerate(items, 1):
-            claim = it.step if isinstance(it, PlanStep) else f"Not allowed: {it.what} Alternative: {it.alternative}"
-            quotes = "\n".join(
-                f'   - {c.document} p.{c.page} [{self._manifest.annotation(c.document)}]: "{c.quote}"' for c in it.citations
-            )
-            blocks.append(f"{i}. CLAIM: {claim}\n   QUOTES:\n{quotes}")
-        user = f"Scenario:\n{scenario}\n\n" + "\n\n".join(blocks)
-        try:
-            verdicts = await self._call_json("verify", PARTY_CHECK_SYSTEM, user, _PartyVerdicts, ledger, VERIFY_MAX_TOKENS)
-        except (ModelOutputError, BudgetExceeded, LLMError) as exc:
-            dropped.append({"kind": "party_check_failed", "reason": type(exc).__name__})
-            return
-        corrected_plan: list[PlanStep] = []
-        corrected_na: list[NotAllowed] = []
-        replaced: set[int] = set()
-        for v in verdicts.results:
-            if not (v.mismatch and v.corrected.strip() and 1 <= v.id <= len(items)):
-                continue
-            it = items[v.id - 1]
-            text = v.corrected.strip()
-            if isinstance(it, PlanStep):
-                corrected_plan.append(PlanStep(step=text, why=it.why, citations=it.citations))
-            else:
-                m = re.match(r"(?:Not allowed:\s*)?(.*?)\s*Alternative:\s*(.*)", text, re.S)
-                if not m:
-                    continue
-                corrected_na.append(NotAllowed(what=m.group(1).strip(), alternative=m.group(2).strip(), citations=it.citations))
-            replaced.add(id(it))
-            dropped.append({"kind": "party_corrected", "claim": text, "problem": v.problem})
-        if not replaced:
-            return
-        kept_plan, kept_na, rejected = await self._judge_support(
-            corrected_plan, corrected_na, dropped, ledger, scenario=scenario, sources=sources, keep_on_error=False
-        )
-        for item in rejected:
-            dropped.append({"kind": "party_correction_rejected", "claim": item.step if isinstance(item, PlanStep) else item.what})
-        fixed_plan, fixed_na = iter(corrected_plan), iter(corrected_na)
-        keep_p, keep_n = {id(x) for x in kept_plan}, {id(x) for x in kept_na}
-        new_plan = []
-        for s in response.plan:
-            if id(s) not in replaced:
-                new_plan.append(s)
-            elif id(c := next(fixed_plan)) in keep_p:
-                new_plan.append(c)
-        new_na = []
-        for n in response.not_allowed:
-            if id(n) not in replaced:
-                new_na.append(n)
-            elif (c := next(fixed_na, None)) is not None and id(c) in keep_n:
-                new_na.append(c)
-        response.plan, response.not_allowed = new_plan, new_na
 
     async def _filter_open_questions(self, response: PlanResponse, dropped: list[dict], ledger: RequestBudget, scenario: str) -> None:
         """Keep only open questions where the rules are silent or contradict each other; questions that ask
