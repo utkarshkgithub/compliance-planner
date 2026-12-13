@@ -1,6 +1,6 @@
 """Document precedence, loaded from the hand-verified documents/manifest.yaml."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import datetime as dt
 import pathlib
 
@@ -118,6 +118,12 @@ def load_manifest(path: str | pathlib.Path, as_of_date: str | None = None) -> Ma
             note=e.get("note", ""),
         )
 
+    for e in raw["documents"]:
+        for src in e.get("reproduces", []):
+            if src not in docs:
+                raise ValueError(f"{e['file']}: reproduces unknown document {src}")
+        docs[e["file"]] = _with_inherited_amendments(docs[e["file"]], e.get("reproduces", []), docs)
+
     for d in docs.values():
         refs = [a.by for a in d.amended_by] + list(d.subordinate_to)
         if d.superseded_by:
@@ -128,3 +134,18 @@ def load_manifest(path: str | pathlib.Path, as_of_date: str | None = None) -> Ma
         if (d.status == "superseded") != bool(d.superseded_by):
             raise ValueError(f"{d.file}: status 'superseded' and superseded_by must go together")
     return Manifest(as_of=as_of, docs=docs)
+
+
+def _with_inherited_amendments(d: DocInfo, reproduces: list[str], docs: dict[str, DocInfo]) -> DocInfo:
+    """A document that repeats earlier documents' text (a consolidated circular) is changed by every
+    amendment to them issued after it; amendments issued before it are already part of its text."""
+    have = {a.by for a in d.amended_by}
+    added: list[Amendment] = []
+    for src in reproduces:
+        for a in docs[src].amended_by:
+            if a.by in docs and docs[a.by].date > d.date and a.by not in have:
+                have.add(a.by)
+                added.append(Amendment(a.by, f"{a.scope} (in the text this document repeats from {src})"))
+    if not added:
+        return d
+    return replace(d, amended_by=d.amended_by + tuple(added))

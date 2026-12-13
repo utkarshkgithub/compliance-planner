@@ -82,3 +82,22 @@ def test_as_of_must_be_a_plain_calendar_date(tmp_path) -> None:
     for bad in ("20250801", "2025-W31-5"):
         with pytest.raises(ValueError, match="as_of"):
             load_manifest(m, as_of_date=bad)
+
+
+def test_a_consolidated_circular_inherits_only_later_amendments_of_what_it_repeats(tmp_path) -> None:
+    (tmp_path / "m.yaml").write_text("""
+as_of: 2026-12-01
+documents:
+  - {file: a.pdf, issuer: X, kind: circular, date: 2025-01-01, title: A, amended_by: [{file: early.pdf, scope: old fix}, {file: late.pdf, scope: new rule}]}
+  - {file: early.pdf, issuer: X, kind: circular, date: 2025-06-01, title: Early}
+  - {file: late.pdf, issuer: X, kind: circular, date: 2026-09-01, title: Late}
+  - {file: consolidated.pdf, issuer: X, kind: consolidated_circular, date: 2026-01-01, title: C, reproduces: [a.pdf]}
+""")
+    m = load_manifest(tmp_path / "m.yaml")
+    assert [a.by for a in m.docs["consolidated.pdf"].amended_by] == ["late.pdf"]  # early.pdf is already in its text
+    assert "amended by late.pdf (new rule" in m.annotation("consolidated.pdf")
+
+
+def test_the_real_consolidated_circular_carries_the_later_static_ip_restriction() -> None:
+    m = load_manifest(pathlib.Path(__file__).resolve().parents[1] / "documents" / "manifest.yaml")
+    assert "12_NSE_2026-11-20_Static-IP-Undertaking.pdf" in m.annotation("11_NSE_2026-04-30_Trading-Software-Circular.pdf")

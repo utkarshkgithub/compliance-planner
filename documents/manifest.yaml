@@ -6,6 +6,8 @@
 # amended_by:      newer documents that change parts of this one; on conflict they prevail
 # subordinate_to:  documents that prevail over this one on conflict (FAQ disclaimer,
 #                  regulation vs circular)
+# reproduces:      earlier documents whose text this one repeats (a consolidated circular); it
+#                  inherits every amendment to them issued after its own date
 as_of: 2026-12-09
 
 documents:
@@ -124,6 +126,10 @@ documents:
     date: 2026-04-30
     title: Consolidated circular for Non-NEAT Frontend (NNF) facility (2026)
     status: in_force
+    reproduces:   # section 8.3.1, 8.3.2 and 8.4 repeat these documents
+      - 01_SEBI_2025-02-04_Retail-Algo-Framework.pdf
+      - 03_NSE_2025-05-05_Implementation-Standards.pdf
+      - 05_NSE_2025-07-22_Annexure-I_Operational-Modalities.pdf
 
   - file: 12_NSE_2026-11-20_Static-IP-Undertaking.pdf
     issuer: NSE
