@@ -92,7 +92,7 @@ Five development runs of s01–s03 on the current code against the same scenario
 | s03 says the exchange empanels the algo provider | 2 of 5 | **5 of 5** |
 | Cost per answer | $0.0251 | **$0.0244** |
 | Median time per answer | 104 s | **87 s** |
-| Quality: s01 / s02 / s03 | 1.00 / 1.00 / 0.55 | 1.00 / 0.92 / 0.25 |
+| Accuracy: s01 / s02 / s03 | 1.00 / 1.00 / 0.55 | 1.00 / 0.92 / 0.25 |
 | s03 says each end user must give a static IP | 3 of 5 | 3 of 5 |
 
 **What it means.** The false open questions are nearly gone: each of the 46 removed was answered by the documents, asked for an annex's contents, asked for a value the documents leave to the exchange or broker, or asked about the scenario itself. One settled point is still raised as open in 1 of 15 answers, as before. Answers got cheaper and faster, because the step that settles open questions now has almost nothing left to settle. The empanelment error is fixed in every run. On replays of saved answers from the other tuning scenarios, the filter kept 17 of the 19 real open points (the 2 others were never raised as questions), and 4 of 4 in the held-out scenario that expects one.
