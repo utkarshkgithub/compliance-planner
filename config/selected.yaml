@@ -1,4 +1,9 @@
-generated_at: '2026-12-11T14:16:51Z'
+# Models per step. `optimize` (reports/optimize.csv, 13 Dec 2026) picked qwen3.8-27b / nemotron-ultra /
+# nemotron-nano from one run on the 24 tuning scenarios (quality 0.822). Five confirmation runs on all 29
+# scenarios gave it 0.808 with 7 forbidden statements; this setup gave 0.834 with 4, so it was kept
+# (rule fixed before the runs: mean >= 0.80 and no more forbidden statements). Runs: reports/eval/*-final-*.
+# The service reads only `steps` and `fallbacks`; `metrics` records the five-run means.
+generated_at: '2026-12-13T04:00:00Z'
 min_quality: 0.8
 met_min_quality: true
 steps:
@@ -23,10 +28,10 @@ fallbacks:
   - gpt-oss-120b
 metrics:
   judge_model: nemotron-super
-  stage: full
-  quality: 0.807
-  accuracy: 0.817
-  hallucination_rate: 0.012
-  cost_per_answer_usd: 0.009826
-  p50_ms: 56400
-  p95_ms: 93100
+  stage: confirmation (5 runs, 29 scenarios)
+  quality: 0.834
+  accuracy: 0.837
+  hallucination_rate: 0.004
+  cost_per_answer_usd: 0.0186
+  p50_ms: 66000
+  p95_ms: 120000
