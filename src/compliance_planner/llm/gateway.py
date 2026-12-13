@@ -5,14 +5,16 @@ each attempt: reserve the worst-case cost against the request cap and the total 
 for the model's rate limits -> call -> settle the real cost. Retryable failures (429, 5xx,
 timeouts, connection errors, malformed bodies) are retried with exponential backoff and jitter,
 honouring Retry-After; when a model keeps failing, the next model in the chain is tried. A 4xx
-rejection is not retried on the same model (it will not get better) but still falls back. Budget
-errors are never retried or bypassed. Models whose API key is not set are skipped.
+rejection is not retried on the same model (it will not get better) but still falls back. A model
+that hangs is not retried either when a fallback exists, and the first model of such a chain may use
+at most half of the request's remaining time, so a hung model always leaves its backup time to
+answer. Budget errors are never retried or bypassed. Models whose API key is not set are skipped.
 """
 
 import asyncio
 import logging
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 import random
 import time
@@ -129,8 +131,9 @@ class Gateway:
         base_in = estimate_tokens(system) + estimate_tokens(user)
         chain = self._order_by_capacity(step, chain, base_in, max_tokens, budget)
         last: LLMError | None = None
-        for cfg in chain:
+        for pos, cfg in enumerate(chain):
             limiter = self.limiters[cfg.id]
+            has_fallback = pos < len(chain) - 1
             for attempt in range(self.policy.max_retries + 1):
                 if self._remaining(budget) == 0.0:
                     raise LLMTimeout(f"step {step!r}: request deadline passed") from last
@@ -146,16 +149,24 @@ class Gateway:
                         last = AllModelsRateLimited(f"{cfg.id}: rate limit wait would pass the request deadline")
                         break  # no time left on this model; try the next (it fails fast if none has room)
                     started = time.monotonic()
-                    resp = await self.client.complete(cfg, system, user, max_tokens=max_tokens)
+                    resp = await self.client.complete(self._capped(cfg, budget, pos == 0 and has_fallback), system, user, max_tokens=max_tokens)
                 except RETRYABLE as exc:
                     self.records.append(CallRecord(step, cfg.id, started or time.monotonic(), type(exc).__name__))
                     billed = started is not None and isinstance(exc, (LLMTimeout, LLMResponseError))
-                    await self.meter.settle(budget, reservation, reservation.amount_usd if billed else 0.0)
+                    # A malformed reply was generated in full; a call that timed out returned nothing, so
+                    # only its input may have been billed. Charging a hang its maximum output would leave
+                    # the fallback no room under the request cap.
+                    charge = 0.0
+                    if billed:
+                        charge = cfg.cost_usd(est_in, 0) if isinstance(exc, LLMTimeout) else reservation.amount_usd
+                    await self.meter.settle(budget, reservation, charge)
                     if tokens is not None:
                         limiter.settle(tokens, est_in + max_tokens if billed else 0)
                     last = exc
                     log.warning("%s: %s attempt %d failed after %.0fs: %s", step, cfg.id, attempt + 1,
                                 time.monotonic() - started if started else 0.0, type(exc).__name__)
+                    if isinstance(exc, LLMTimeout) and has_fallback:
+                        break  # a hung model is unlikely to answer on a retry: give the time to the next one
                     if attempt < self.policy.max_retries:
                         await self._sleep(self._delay(exc, attempt))
                         continue
@@ -185,6 +196,15 @@ class Gateway:
                 return resp
         assert last is not None
         raise last
+
+    def _capped(self, cfg: ModelConfig, budget: RequestBudget, keep_half: bool) -> ModelConfig:
+        """The model's own timeout, shortened so a call cannot outlive the request. The first model of a
+        chain that has a fallback gets at most half of the time left; the fallback gets the rest."""
+        remaining = self._remaining(budget)
+        if remaining is None:
+            return cfg
+        limit = remaining / 2 if keep_half else remaining
+        return replace(cfg, timeout_s=max(1.0, limit)) if limit < cfg.timeout_s else cfg
 
     def _remaining(self, budget: RequestBudget) -> float | None:
         return None if budget.deadline is None else max(0.0, budget.deadline - time.monotonic())

@@ -66,6 +66,64 @@ def test_request_rejection_is_not_retried_but_falls_back() -> None:
     assert client.calls == ["a", "b"]
 
 
+def test_a_hung_model_falls_back_at_once_instead_of_being_retried() -> None:
+    gw, client = _gw([_cfg("a"), _cfg("b")], ["a", "b"], {"a": [LLMTimeout("t")] * 3, "b": ["ok"]})
+    assert _run(gw).model_id == "b"
+    assert client.calls == ["a", "b"]
+
+
+def test_with_default_settings_a_hanging_model_leaves_the_backup_time_to_answer() -> None:
+    """Default deadline (300 s) and model timeouts (180-300 s): before, the hung model used the whole
+    deadline across its retries and the backup was never called."""
+    import time
+
+    class Clock:
+        now = 1000.0
+
+    class HangingClient(FakeClient):
+        timeouts: list[float] = []
+
+        async def complete(self, cfg, system, user, max_tokens=2048):
+            if cfg.id == "hangs":
+                self.calls.append(cfg.id)
+                self.timeouts.append(cfg.timeout_s)
+                Clock.now += cfg.timeout_s  # the HTTP client gives up after timeout_s
+                raise LLMTimeout(f"{cfg.id}: timed out after {cfg.timeout_s}s")
+            Clock.now += 60  # a normal, slow answer
+            return await super().complete(cfg, system, user, max_tokens)
+
+    hangs = ModelConfig("hangs", "openai", "http://x/v1", "", "hangs", 1.0, 1.0, 1000, 10_000_000, timeout_s=300)
+    backup = ModelConfig("backup", "openai", "http://x/v1", "", "backup", 1.0, 1.0, 1000, 10_000_000, timeout_s=300)
+    client = HangingClient({})
+    gw = Gateway({"hangs": hangs, "backup": backup}, {"plan": ["hangs", "backup"]}, client, None, RetryPolicy(max_retries=2), sleep=_no_sleep, jitter=lambda: 0.0)
+    real = time.monotonic
+    time.monotonic = lambda: Clock.now
+    try:
+        resp = _run(gw, RequestBudget(cap_usd=1.0, deadline=Clock.now + 300))
+    finally:
+        time.monotonic = real
+    assert resp.model_id == "backup"
+    assert client.calls == ["hangs", "backup"]
+    assert client.timeouts == [150.0]  # half of the 300 s left; the backup then has 150 s
+
+
+def test_the_backup_of_a_hung_model_gets_all_the_time_left_not_half_again() -> None:
+    import time
+
+    seen: dict[str, float] = {}
+
+    class Recording(FakeClient):
+        async def complete(self, cfg, system, user, max_tokens=2048):
+            seen[cfg.id] = cfg.timeout_s
+            return await super().complete(cfg, system, user, max_tokens)
+
+    models = [ModelConfig(m, "openai", "http://x/v1", "", m, 1.0, 1.0, 1000, 10_000_000, timeout_s=300) for m in "abc"]
+    client = Recording({"a": [LLMTimeout("t")]})
+    gw = Gateway({m.id: m for m in models}, {"plan": ["a", "b", "c"]}, client, None, RetryPolicy(max_retries=2), sleep=_no_sleep, jitter=lambda: 0.0)
+    assert _run(gw, RequestBudget(cap_usd=1.0, deadline=time.monotonic() + 200)).model_id == "b"
+    assert 99 < seen["a"] <= 100 and 199 < seen["b"] <= 200
+
+
 def test_all_models_failing_raises_the_last_typed_error() -> None:
     gw, _ = _gw([_cfg("a"), _cfg("b")], ["a", "b"], {"a": [LLMTimeout("t")] * 3, "b": [LLMTimeout("t")] * 3})
     with pytest.raises(LLMTimeout):
@@ -244,6 +302,17 @@ def test_past_the_deadline_is_a_timeout_not_a_rate_limit() -> None:
     with pytest.raises(LLMTimeout, match="deadline"):
         _run(gw, RequestBudget(cap_usd=1.0, deadline=time.monotonic() - 1))
     assert client.calls == []
+
+
+def test_a_timed_out_call_is_charged_its_input_so_the_fallback_fits_under_the_cap() -> None:
+    meter = CostMeter()
+    big = _cfg("a", price=10.0)
+    gw, client = _gw([big, _cfg("b", price=10.0)], ["a", "b"], {"a": [LLMTimeout("t")], "b": ["ok"]}, meter=meter)
+    budget = RequestBudget(cap_usd=0.0020)  # one worst-case reservation ($0.0013) plus an input charge, not two reservations
+    assert asyncio.run(gw.complete("plan", "sys", "user", 100, budget)).model_id == "b"
+    assert client.calls == ["a", "b"]
+    hung_charge = meter.spent_usd - budget.cost_by_step["plan"]
+    assert 0 < hung_charge < 0.0005  # its input only, not its $0.0013 worst case
 
 
 def test_a_call_that_times_out_is_charged_its_reservation() -> None:

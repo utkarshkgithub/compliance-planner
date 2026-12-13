@@ -130,9 +130,12 @@ The search that chose these models is `reports/optimize.csv` (8 combinations). E
 | Run | Requests | Succeeded | Rate limit respected | Token totals exact |
 |---|---|---|---|---|
 | Normal load (Qwen → Gemma fallback) | 25 at once | 25 of 25 | yes | yes |
-| Primary model times out | 25 at once | 25 of 25, served by the fallback | yes | yes |
+| Primary model times out (model timeout set to 5 s) | 25 at once | 25 of 25, served by the fallback | yes | yes |
+| Draft model hangs, default settings (real providers) | 1 | yes, in 281 s, drafted by the backup Nemotron Ultra | yes | yes |
 
-Getting there surfaced five faults, all fixed and covered by tests: the rate limiter exceeding its own limit under timeouts, fallback firing only on errors and not at the rate limit, unusable model output not triggering fallback, the budget being overspent by provider-side token overhead, and a draft cut off at its output limit whose retry reserved a second full-length draft and crossed the $0.05 request cap (the retry now asks for half the length). The five final runs had no failed answer in 145. The story of each fault is in [docs/engineering-log.md](docs/engineering-log.md); raw rows are in `reports/eval/20261210-023109-normal-load/` and `…-024808-timeout-fallback-load/`.
+With the default settings (300 s per request, model timeouts of 180–300 s), the first model of a step may use at most half of the time left and a timeout is not retried on it, so a hung model always leaves its backup the other half. A timed-out call is charged its input cost only, so the backup also fits under the request's cost cap.
+
+Getting there surfaced six faults, all fixed and covered by tests: the rate limiter exceeding its own limit under timeouts, fallback firing only on errors and not at the rate limit, unusable model output not triggering fallback, the budget being overspent by provider-side token overhead, and a draft cut off at its output limit whose retry reserved a second full-length draft and crossed the $0.05 request cap (the retry now asks for half the length), and, with default timeouts, a hung model using the whole request deadline on its own retries so the backup was never called. The five final runs had no failed answer in 145. The story of each fault is in [docs/engineering-log.md](docs/engineering-log.md); raw rows are in `reports/eval/20261210-023109-normal-load/` and `…-024808-timeout-fallback-load/`.
 
 ## Evaluation method
 
