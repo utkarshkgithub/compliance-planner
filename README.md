@@ -245,23 +245,68 @@ Benchmark reports are written to `reports/eval/<timestamp>-<label>/` (`summary.j
 
 ### Configuration
 
-**Models.** Models are listed in `config/models.yaml`, and adding or swapping one is a config change only:
+**Models in use.** `config/models.yaml` lists six models. `optimize` chose among the first five; the sixth is the judge. Prices are the providers' published per-token list rates and are what the cost cap and the reported cost per answer are computed from.
+
+| `id` | Provider model | Role in the chosen setup | Price in / out (USD per M tokens) | Requests / tokens per min | `timeout_s` | Sampling | `extra_body` |
+|---|---|---|---|---|---|---|---|
+| `qwen3.8-27b` | `qwen/qwen3.8-27b` (Groq) | Understand | 0.80 / 4.00 | 30 / 8,000 | 180 | T 0.2, top_p 0.95, seed 42 | none |
+| `nemotron-ultra` | `nvidia/nemotron-3-ultra-550b-a55b` (NVIDIA) | Draft and claim check | 0.50 / 2.50 | 6 / 400,000 | 300 | T 0.2, top_p 0.95, seed 42 | thinking off |
+| `nemotron-nano` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (NVIDIA) | First fallback for every step | 0.05 / 0.20 | 15 / 400,000 | 180 | T 0.2, top_p 0.95, seed 42 | thinking off |
+| `gpt-oss-120b` | `openai/gpt-oss-120b` (Groq) | Fallback | 0.33 / 0.71 | 30 / 8,000 | 180 | T 0.6, top_p 0.95 | none |
+| `gpt-oss-20b` | `openai/gpt-oss-20b` (Groq) | Fallback | 0.17 / 0.36 | 30 / 8,000 | 180 | T 0.6, top_p 0.95 | none |
+| `nemotron-super` | `nvidia/nemotron-3.5-super-vl-120b-a12b` (NVIDIA) | Judge in `eval` and `optimize` only | 0.15 / 0.50 | 15 / 400,000 | 300 | T 0.0 | thinking off |
+
+Why these values:
+
+- **Temperature 0.2, top_p 0.95, seed 42 for the answering models.** Low enough that repeated runs stay comparable, without the greedy decoding (temperature 0) that some reasoning models degrade under. The fixed seed narrows run-to-run spread but does not remove it (about 0.05 to 0.10 in quality between identical runs).
+- **Temperature 0.0 for the judge.** Scores must be as repeatable as possible. Because a judge at 0 repeats a broken reply word for word, each judge retry states what was wrong, so the input changes.
+- **gpt-oss at 0.6 / 0.95 without a seed.** These are search candidates and fallbacks, not primary models in the chosen setup, so their sampling was not tuned; they run at common reasoning-model values.
+- **`extra_body: {chat_template_kwargs: {enable_thinking: false}}`.** Turns off hidden reasoning on the Nemotron models. With it on, a model spent its whole 1,024-token understand allowance thinking and returned nothing; a capped 2,000-token thinking budget gained only +0.014 quality for 42% more output tokens and was about 60% slower (see "Choices we made").
+- **`timeout_s` 300 for Ultra and the judge, 180 for the rest.** Ultra writes the longest outputs (drafts of up to 8,192 tokens) and the judge reads full answers; the others handle short calls.
+- **`limits`.** The provider's free-tier rate limits. The gateway enforces them with an exact 60-second sliding window per model and orders each step's chain by how soon a model can start. Groq's 8,000 tokens per minute is why its models cannot draft (a draft prompt is about 10,000 tokens) and are used only for short steps.
+
+Output limits are set per step in code, not per model: understand 1,024 tokens, draft 8,192, claim check and open-question settling 2,048 each, judge 4,096. A reply cut off at its limit is retried once with half the allowance and a request for a shorter answer.
+
+**Fields of a model entry.** Adding or swapping a model is a config change only:
 
 ```yaml
 models:
   - id: qwen3-8b-local
-    api: openai                      # openai | anthropic
+    api: openai
     base_url: http://localhost:11434/v1
-    api_key_env: ""                  # env var holding the key ("" for none)
+    api_key_env: ""
     model: qwen3:8b
     price_per_million_tokens: {input: 0.0, output: 0.0}
     limits: {requests_per_minute: 30, tokens_per_minute: 200000}
-    timeout_s: 300                   # optional
-    headers_env: {}                  # optional extra headers read from env vars
-    sampling: {temperature: 0.6, top_p: 0.95, seed: 42}   # optional; unset values are not sent
+    timeout_s: 300
+    sampling: {temperature: 0.6, top_p: 0.95, seed: 42}
 ```
 
-The first model is used for every step unless `MODEL_ID` is set. `JUDGE_MODEL_ID` (or `--judge`) names the model that scores answers in `eval` and `optimize`. It is required, so every reported number has a known, fixed judge; `optimize` never uses it as a candidate and records it in `selected.yaml`. To point at a different file, set `MODELS_CONFIG`.
+| Field | Required | Default | Meaning |
+|---|---|---|---|
+| `id` | yes | | Name used in `selected.yaml`, `MODEL_ID`, `JUDGE_MODEL_ID` and reports; must be unique |
+| `api` | yes | | `openai` (Chat Completions, any compatible host) or `anthropic` (Messages API) |
+| `base_url` | yes | | Endpoint including the version prefix, e.g. `https://integrate.api.nvidia.com/v1` |
+| `model` | yes | | Model name as the provider expects it |
+| `api_key_env` | no | none | Name of the env variable holding the key; `""` for a keyless local server. A model whose key is missing is skipped |
+| `price_per_million_tokens` | yes | | `{input, output}` in USD; `0` for a free or local model. Used to reserve worst-case cost before each call and to report cost |
+| `limits` | yes | | `{requests_per_minute, tokens_per_minute}`, enforced by the gateway |
+| `timeout_s` | no | 120 | Per-call timeout, shortened if the request deadline is nearer; a timed-out call goes straight to the next model in the chain |
+| `sampling` | no | not sent | `{temperature, top_p, seed}`; any value left out is not sent, so the provider default applies. `seed` is sent only for `api: openai` |
+| `extra_body` | no | `{}` | Provider-specific request fields, sent as-is |
+| `max_tokens_param` | no | `max_tokens` | Name of the output-limit field; OpenAI's newer models need `max_completion_tokens` |
+| `headers_env` | no | `{}` | Extra request headers, `{Header-Name: ENV_VAR}`; the value is read from the env variable |
+
+**Choosing models per step.** Without `config/selected.yaml`, the first model in `models.yaml` (or `MODEL_ID`) serves every step and the other models are its fallbacks. `optimize` writes `config/selected.yaml`, which sets them per step:
+
+| Field | Meaning |
+|---|---|
+| `steps` | Primary model for `understand`, `draft` and `verify` |
+| `fallbacks` | Per step, the models tried in order when the primary fails, times out, is rate-limited or returns unusable output |
+| `min_quality`, `met_min_quality` | The quality floor `optimize` was run with, and whether the choice meets it |
+| `metrics`, `generated_at` | Record of the measured result (judge, quality, accuracy, hallucination rate, cost, latency); the service does not read them |
+
+If `selected.yaml` names a model that `models.yaml` does not define, it is ignored with a warning until `optimize` is re-run. `JUDGE_MODEL_ID` (or `--judge`) names the model that scores answers in `eval` and `optimize`. It is required, so every reported number has a known, fixed judge; `optimize` never uses it as a candidate and records it in `selected.yaml`. To point at a different models file, set `MODELS_CONFIG`.
 
 **Environment variables.** These are listed in `.env.example`:
 
@@ -279,6 +324,9 @@ The first model is used for every step unless `MODEL_ID` is set. `JUDGE_MODEL_ID
 | `MAX_RETRIES`, `RETRY_MAX_DELAY_S`, `RATE_LIMIT_MAX_WAIT_S`, `REQUEST_TIMEOUT_S` | Retries, backoff, how long a call may wait for a rate limit before falling back, and the request deadline |
 | `FRONTEND_DIR` | Built web UI, served at `/` when present (default `frontend/dist`) |
 | `HISTORY_DB` | SQLite file holding answers saved from the web UI (default `data/history.db`) |
+| `NVIDIA_API_KEY`, `GROQ_API_KEY`, `ANTHROPIC_API_KEY` | Provider keys, named by each model's `api_key_env` |
+| `JINA_API_KEY`, `RERANK_MODEL` | Turns on the optional rerank step and picks its model (default `jina-reranker-v3.5`) |
+| `MAX_SOURCES` | Upper bound on passages given to the draft model (default 40); normally the 24,000-character budget is reached first |
 
 ### API
 
