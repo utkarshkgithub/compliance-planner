@@ -61,6 +61,7 @@ def build_planner(settings: Settings, llm: LLMClient, use_cache: bool = True, ga
         request_timeout_s=settings.request_timeout_s,
         reranker=reranker,
         max_sources=settings.max_sources,
+        answer_checks=True,
     )
 
 
