@@ -195,3 +195,57 @@ Replaying the baseline's rejected citations, 23 of 29 now pass. The 6 still reje
 **What failed.** `selected.yaml` names the models the search chose. Anyone who replaces `models.yaml` with their own models, which is exactly how the service is meant to be used, would get a startup error, because the selection names models that no longer exist.
 
 **What I did.** A selection that names unknown models is now ignored with a warning, and the configured models are used until `optimize` is re-run. A malformed selection still fails with a clear error.
+
+### 23. Eval answers had leaked into the prompts
+
+**What failed.** While closing the review gaps, a batch of prompt edits wrote facts from the eval set straight into `PLAN_SYSTEM`, `SUPPORT_SYSTEM`, `RESOLVE_SYSTEM` and `DECOMPOSE_SYSTEM`: the 10 orders-per-second threshold, the generic algo ID, multi-broker algo ID reuse, a fee clause and an advance-fee clause (from held-out scenarios s19 and s15), and named cases such as AI-written code and copy trading. Scores went up, but for the wrong reason: the prompts were answering the test.
+
+**How I found it.** Reading the prompt diff line by line against `eval/scenarios.jsonl`.
+
+**What I did.** I rewrote every prompt as general rules that name no scenario, number, clause or circular (for example "an updated operative clause prevails over template wording", "apply each rule only to the actor it is written for", "never infer allowed / not allowed / no fee from silence"). A new test, `test_prompts_do_not_contain_eval_answers`, fails if any `*_SYSTEM` prompt shares a five-word phrase or a two-digit-or-longer number with a gold key point, evidence phrase or forbidden statement. It fails on the leaky prompts and passes on the current ones. I regenerated `data/eval/queries.json` with the clean understand prompt. From then on I diagnosed on the 24 tuning scenarios only.
+
+**Disclosure.** Two held-out scenarios (s15, s19) influenced prompt wording before the leak was removed, so they are not perfectly untouched. I kept them in the held-out set and report them separately rather than swap in new scenarios after seeing results.
+
+### 24. Facts the answer needed never reached the drafter
+
+**What failed.** With clean prompts, 12% of the key points' evidence passages were not among the passages given to the drafter.
+
+**Why.** Two separate causes. Each search phrase contributed only its top 20 hits before the lists were merged, so a passage ranked 25th for every phrase (relevant to all of them, top for none) was dropped. And deeply numbered clauses such as 7.3.2.1.2.1 say "Registration certificate as a Research Analyst" without ever saying "black-box algo"; that context lives in the parent clause.
+
+**What I did.** Each phrase now contributes its top 80 before the merge (a sweep from 10 to 200 shows a plateau from 40 up), and each passage is searched with its parent clause titles prepended (the drafter still quotes only the clause's own text). Evidence recall on the tuning set rose from 87.8% to 90.5% with the same 24,000-character context. Rerankers did not help: a hosted cross-encoder reordering by the scenario alone scored 85.1%; summed over the search phrases 87.8%; a 50/50 blend with the fused score 91.9% (one key point, within noise). No reranker ships.
+
+### 25. Broken JSON lost good answers
+
+**What failed.** One long draft ended with a comma before a closing bracket; the retry pushed the request past its cap and the scenario scored 0. The judge once returned `{"id: 2, ...` and, running at temperature 0, repeated the identical broken reply on every retry, so a correct answer was scored as a failure.
+
+**What I did.** The JSON reader removes trailing commas and closes an unterminated key before giving up. Each judge retry now says which attempt it is and what was wrong, so a deterministic model sees a different input and can answer differently.
+
+### 26. Settled points were listed as open, and one open point was "settled" wrongly
+
+**What failed.** The step that checks whether an open question is answered by the documents once settled "does code written with an AI chatbot count as the client's own programming?" with the general definition of tech-savvy investors, which never mentions AI. The resulting plan step was a forbidden statement.
+
+**What I did.** The settle step must name the question's subject, and code accepts the settlement only if the cited passage names that subject. The forbidden statement disappeared in the following runs.
+
+### 27. Fixing wrong-party claims by rewriting them made answers worse
+
+**What failed.** In s03 the drafter applies "clients must provide a static IP" to every user of a fintech app, although the same page allows the vendor's IP for algos from an empanelled provider, and a later circular limits client static IPs to investors who write their own algos. The quote is real, so the quote check and the support check both pass it.
+
+**What I tried.** (a) The drafter states who must act for each item, and the checker sees that party plus other retrieved passages on the same subject, and may restate a claim for the right party. (b) The same, but the checker may only keep or remove a claim, giving a reason.
+
+**What happened.** In two runs (a) rewrote 40 claims; 15 rewrites changed a quantifier or negation (for example "not permitted in the commodity derivatives segment" became "not permitted in any segment") and 11 added words found in neither the claim nor its quote. None of the 40 fixed the static-IP claim. (b) removed the rewrites but, compared scenario by scenario with the version without either change, was no better (−0.013 ± 0.058). Both were reverted. The static-IP error remains the main known failure: it appeared in 3 of the 5 final runs.
+
+**What I learned.** Letting a checker rewrite text gives it a way to introduce errors that no later step catches. Removing is safer than rewriting, and two runs cannot show a difference of a few points.
+
+### 28. A cut-off draft could not afford its own retry
+
+**What failed.** One draft ran to the 8,192-token output limit, so its JSON was incomplete. The retry reserves its worst-case cost before calling: a second full-length draft. With the first attempt already spent ($0.027), the reservation crossed the $0.05 request cap and the request failed without an answer.
+
+**What I did.** When an answer is cut off at the length limit, the retry asks for a shorter answer with half the output allowance, so its worst case fits the cap.
+
+### 29. Re-running the optimiser on the final pipeline
+
+**What happened.** Moving the claim check to the strongest model made the selected setup cost the same as the strongest model on every step ($0.0186 per answer each). I re-ran `optimize` (minimum quality 0.80, $5 cap, judge excluded from the candidates). It tried 8 setups for $1.61. The provider rejected the long draft prompt for Qwen and gpt-oss-120b as too large for the account's tier (HTTP 413), so those drafts scored 0 for a provider limit, not their quality. Three setups with the small model as checker scored 0.787, 0.789 and 0.797 on a single 24-scenario run; the fourth, Qwen / Ultra / Nano, scored 0.822 and was selected at $0.0164 per answer.
+
+**Why that is not enough.** One run on 24 scenarios has a standard error of about 0.04–0.05 (the same setup scored 0.778–0.875 across five runs), so four setups between 0.787 and 0.822 are not distinguishable, and the one that crossed the line may have done so by chance. I therefore ran the selected setup five times on all 29 scenarios before accepting it. Rule fixed in advance: it replaces the current setup only if its five-run mean is at least 0.80 and it produces no more forbidden statements than the current setup did (4 in 5 runs).
+
+**Result.** Rejected. Over five runs the cheaper setup averaged 0.808 (0.747–0.867) at $0.0155 per answer, 17% below the current $0.0186; almost all of the saving is the check step ($0.0041 → $0.0005). It produced 7 forbidden statements against 4, so it fails the rule. s03 broke in four of five runs, twice with the wrong-party claim that the fintech needs its own SEBI registration. Four answers also hit the plan step's request deadline in two runs (s13, s12, s27, s29). I restored the Ultra checker; `config/selected.yaml` records why it differs from `reports/optimize.csv`. The cheaper checker is not good enough at catching wrong-party claims, which matches what the earlier checker experiments showed.
