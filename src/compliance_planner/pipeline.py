@@ -280,6 +280,7 @@ class Planner:
                 dropped.append({"kind": "claim_rejected", "claim": item.step if isinstance(item, PlanStep) else f"Not allowed: {item.what}"})
             await self._resolve(response, dropped, ledger)
             self._name_relied_on(response)
+            name_source_labels(response, sources, self._manifest)
             if not response.plan and not response.not_allowed:
                 response.open_questions.append(NO_SUPPORTED_PLAN)
         response.usage = Usage(
@@ -654,6 +655,32 @@ class Planner:
             failed.append(resp.model_id)
             if not any(m.id not in failed and self._gateway.usable(m) for m in self._gateway.chain(step)):
                 raise ModelOutputError(f"{step}: no model returned valid JSON (tried {failed})")
+
+
+_SOURCE_LABEL_RE = re.compile(r"\bS(\d{1,3})\b")
+
+
+def name_source_labels(response: PlanResponse, sources: Sequence[Chunk], manifest: Manifest) -> None:
+    """Replace the draft's source labels (S1, S2…) left in free text with the document and page they stand for.
+
+    The labels exist only inside the prompt; a reader of the answer cannot resolve them."""
+
+    def name(m: re.Match[str]) -> str:
+        i = int(m.group(1))
+        if not 1 <= i <= len(sources):
+            return m.group(0)
+        c = sources[i - 1]
+        return f"{manifest.docs[c.doc].title}, p. {c.page}"
+
+    def sub(text: str) -> str:
+        return _SOURCE_LABEL_RE.sub(name, text)
+
+    for s in response.plan:
+        s.step, s.why = sub(s.step), sub(s.why)
+    for n in response.not_allowed:
+        n.what, n.alternative = sub(n.what), sub(n.alternative)
+    for q in response.open_questions:
+        q.question, q.why_unclear = sub(q.question), sub(q.why_unclear)
 
 
 STEP_ALIASES = {"understand": "decompose", "draft": "plan"}  # names used by the assignment guide

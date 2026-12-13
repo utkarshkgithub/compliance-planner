@@ -351,3 +351,22 @@ def test_answer_cut_off_at_the_length_limit_is_retried_with_a_request_to_shorten
     asyncio.run(planner.run("A broker wants clients to run algos via API.", 1.0))
     assert "cut off at the length limit" in llm.prompts[2]
     assert llm.max_tokens[2] == llm.max_tokens[1] // 2  # the retry reserves half the output allowance
+
+
+def test_source_labels_in_text_are_replaced_with_document_and_page() -> None:
+    from compliance_planner.pipeline import name_source_labels
+    from compliance_planner.schemas import Citation, NotAllowed, OpenQuestion, PlanResponse, PlanStep, Usage
+
+    cit = [Citation(document=CORRIGENDUM, page=2, quote="q")]
+    resp = PlanResponse(
+        plan=[PlanStep(step="Get empanelled.", why="S2 says so; see also S1 and SEBI rules.", citations=cit)],
+        not_allowed=[NotAllowed(what="Skip ISO (S2).", alternative="Finish within 3 months.", citations=cit)],
+        open_questions=[OpenQuestion(question="What if S9 applies?", why_unclear="S1 is silent.")],
+        usage=Usage(),
+    )
+    name_source_labels(resp, [C_CRITERIA, C_CORR], MANIFEST)
+    corr, crit = MANIFEST.docs[CORRIGENDUM].title, MANIFEST.docs[CRITERIA].title
+    assert resp.plan[0].why == f"{corr}, p. 2 says so; see also {crit}, p. 1 and SEBI rules."
+    assert resp.not_allowed[0].what == f"Skip ISO ({corr}, p. 2)."
+    assert resp.open_questions[0].question == "What if S9 applies?"  # no such source: left as is
+    assert resp.open_questions[0].why_unclear == f"{crit}, p. 1 is silent."
