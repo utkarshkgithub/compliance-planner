@@ -14,7 +14,7 @@ from pydantic import BaseModel, ValidationError
 
 from compliance_planner.cache import ResponseCache, fingerprint
 from compliance_planner.index import Chunk, Index
-from compliance_planner.llm import LLMError, ModelConfig, extract_json_object
+from compliance_planner.llm import LLMError, LLMTimeout, ModelConfig, extract_json_object
 from compliance_planner.llm.budget import BudgetExceeded, RequestBudget
 from compliance_planner.llm.gateway import Gateway
 from compliance_planner.precedence import Manifest
@@ -36,6 +36,8 @@ from compliance_planner.verify import locate_quote
 log = logging.getLogger(__name__)
 
 STEPS = ("decompose", "plan", "verify")
+# Share of the request deadline the understand step may use (a fifth: 60 s of the default 300 s).
+UNDERSTAND_TIME_SHARE = 0.2
 
 PER_QUERY_K = 80  # results taken from each search query before they are fused (80 beat 20 on key-point recall)
 RETRIEVE_RRF_K = 15  # reciprocal-rank constant for fusing across decomposed queries
@@ -261,7 +263,7 @@ class Planner:
         deadline = None if self._request_timeout_s is None else time.monotonic() + self._request_timeout_s
         ledger = RequestBudget(cap_usd=max_cost_usd, deadline=deadline)
 
-        queries = await self.decompose(scenario, ledger)
+        queries = await self._understand(scenario, ledger)
         sources = await self.select_sources(scenario, queries, ledger)
 
         if not sources:
@@ -291,6 +293,21 @@ class Planner:
             models=[ModelUse(step=step, model=model_id) for step, model_id in ledger.calls],
         )
         return PlanResult(response=response, sources=sources, dropped=dropped, cost_by_step=dict(ledger.cost_by_step))
+
+    async def _understand(self, scenario: str, ledger: RequestBudget) -> list[str]:
+        """The understand step normally takes seconds. It may use at most UNDERSTAND_TIME_SHARE of the
+        request's time, so a model hanging there cannot starve the draft step of the time it needs; if it
+        runs out of time on every model, the scenario itself is the only search query."""
+        full_deadline = ledger.deadline
+        if full_deadline is not None and self._request_timeout_s:
+            ledger.deadline = min(full_deadline, time.monotonic() + UNDERSTAND_TIME_SHARE * self._request_timeout_s)
+        try:
+            return await self.decompose(scenario, ledger)
+        except LLMTimeout as exc:
+            log.warning("decompose: no model answered in time (%s); searching with the scenario alone", exc)
+            return [scenario]
+        finally:
+            ledger.deadline = full_deadline
 
     async def decompose(self, scenario: str, ledger: RequestBudget | None = None) -> list[str]:
         """Scenario -> search queries (the scenario itself is always the first query)."""

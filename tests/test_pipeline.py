@@ -371,3 +371,91 @@ def test_source_labels_in_text_are_replaced_with_document_and_page() -> None:
     assert resp.not_allowed[0].alternative == f"Finish within 3 months per {corr}."
     assert resp.open_questions[0].question == "What if S9 applies?"  # no such source: left as is
     assert resp.open_questions[0].why_unclear == f"{crit}, p. 1 is silent."
+
+
+class _HangClock:
+    """Fake time for hang tests: a hung call advances the clock by its timeout, a normal call by `took`."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __enter__(self):
+        import time
+
+        self._real = time.monotonic
+        time.monotonic = lambda: self.now
+        return self
+
+    def __exit__(self, *exc) -> None:
+        import time
+
+        time.monotonic = self._real
+
+
+def _hang_planner(chains: dict[str, list[str]], hanging: set[str], clock: _HangClock, took: dict[str, float]):
+    """Default settings: 300 s per request; models with 180 s (small) or 300 s (draft) timeouts."""
+    from compliance_planner.llm import LLMTimeout
+
+    draft = {
+        "plan": [{"step": "Get ISO 27001 within 3 months", "why": "per S2",
+                  "citations": [{"source": "S2", "quote": "provisional empanelment subject to completion of the ISO certification"}]}],
+        "not_allowed": [],
+        "open_questions": [],
+    }
+    seen: list[tuple[str, str, float]] = []  # (step, model, timeout it was given)
+
+    class Client:
+        async def complete(self, cfg, system, user, max_tokens=2048):
+            step = "decompose" if user.startswith("Scenario:") else "plan" if user.startswith("Today's date") else "verify"
+            seen.append((step, cfg.id, cfg.timeout_s))
+            if cfg.id in hanging:
+                clock.now += cfg.timeout_s
+                raise LLMTimeout(f"{cfg.id}: timed out after {cfg.timeout_s}s")
+            clock.now += took[step]
+            text = {"decompose": '{"queries": ["algo provider empanelment"]}', "plan": json.dumps(draft),
+                    "verify": '{"results": [{"id": 1, "supported": true}]}'}[step]
+            return LLMResponse(text, 100, 50, cfg.id, cfg.cost_usd(100, 50), 5)
+
+    timeouts = {"small": 180.0, "small2": 180.0, "ultra": 300.0, "nano": 180.0}
+    models = {m: ModelConfig(m, "openai", "http://x/v1", "", m, 1.0, 2.0, 1000, 10_000_000, timeout_s=t) for m, t in timeouts.items()}
+    async def no_sleep(_s: float) -> None:
+        return None
+
+    gateway = Gateway(models, chains, Client(), sleep=no_sleep, jitter=lambda: 0.0)
+    planner = Planner(FakeIndex(), MANIFEST, gateway, request_timeout_s=300)  # type: ignore[arg-type]
+    return planner, seen
+
+
+TOOK = {"decompose": 3.0, "plan": 100.0, "verify": 15.0}  # a slow but normal draft
+
+
+def test_a_hang_in_the_understand_step_leaves_the_draft_its_normal_time() -> None:
+    chains = {"decompose": ["small", "small2"], "plan": ["ultra", "nano"], "verify": ["ultra", "nano"]}
+    with _HangClock() as clock:
+        planner, seen = _hang_planner(chains, {"small"}, clock, TOOK)
+        result = asyncio.run(planner.run("An algo provider wants to get empanelled with NSE.", 1.0))
+    assert [s.step for s in result.response.plan] == ["Get ISO 27001 within 3 months"]
+    assert seen[0] == ("decompose", "small", 30.0)  # half of the understand step's 60 s
+    plan_call = next(s for s in seen if s[0] == "plan")
+    assert plan_call[1] == "ultra" and plan_call[2] > 110  # before: ~70 s, less than a slow normal draft
+    assert [m.model for m in result.response.usage.models if m.step == "plan"] == ["ultra"]
+
+
+def test_when_no_understand_model_answers_in_time_the_scenario_is_the_query() -> None:
+    chains = {"decompose": ["small", "small2"], "plan": ["ultra", "nano"], "verify": ["ultra", "nano"]}
+    with _HangClock() as clock:
+        planner, seen = _hang_planner(chains, {"small", "small2"}, clock, TOOK)
+        result = asyncio.run(planner.run("An algo provider wants to get empanelled with NSE.", 1.0))
+    assert [s.step for s in result.response.plan] == ["Get ISO 27001 within 3 months"]
+    assert [s[:2] for s in seen[:2]] == [("decompose", "small"), ("decompose", "small2")]
+    assert clock.now - 1000.0 < 300
+
+
+def test_a_hang_in_the_draft_step_is_answered_by_the_backup_within_the_deadline() -> None:
+    chains = {"decompose": ["small", "small2"], "plan": ["ultra", "nano"], "verify": ["nano", "small"]}
+    with _HangClock() as clock:
+        planner, seen = _hang_planner(chains, {"ultra"}, clock, TOOK)
+        result = asyncio.run(planner.run("An algo provider wants to get empanelled with NSE.", 1.0))
+    assert [s.step for s in result.response.plan] == ["Get ISO 27001 within 3 months"]
+    assert [m.model for m in result.response.usage.models if m.step == "plan"] == ["nano"]
+    assert clock.now - 1000.0 <= 300
