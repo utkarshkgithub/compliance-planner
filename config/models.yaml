@@ -55,7 +55,7 @@ models:
     base_url: https://api.groq.com/openai/v1
     api_key_env: GROQ_API_KEY
     model: qwen/qwen3.8-27b
-    price_per_million_tokens: {input: 0.15, output: 1.875}   # OpenRouter list price (DeepInfra host), 13 Dec 2026
+    price_per_million_tokens: {input: 0.80, output: 4.00}
     limits: {requests_per_minute: 30, tokens_per_minute: 8000}
     timeout_s: 180
     sampling: {temperature: 0.2, top_p: 0.95, seed: 42}
