@@ -81,7 +81,7 @@ Nubra's review asked that s01–s03 be right in every run and that open question
 
 - **Open-question filter.** One extra call sorts each open question into: the documents answer it, it asks for a referenced form, it is a value a named party sets, it is a fact about the scenario, or it is a real gap. Only real gaps stay.
 - **"Registered or empanelled with whom" check, in code.** If a claim says "empanelled with the broker" and the cited page names only the exchange, the party is corrected and the page's sentence is quoted.
-- **Later amendments carried into summary documents.** The 2026 operating guide repeats older circulars word for word; its passages now carry the later amendment note too.
+- **Later amendments carried into summary documents.** The 2026 trading-software circular repeats parts of older circulars word for word; its passages now carry the later amendment note too.
 
 Five development runs of s01–s03 on the current code against the same scenarios in the five final runs, same judge:
 
