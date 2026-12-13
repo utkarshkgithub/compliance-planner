@@ -1,0 +1,14 @@
+{
+  "items": 40,
+  "agreement_pct": 87.5,
+  "cohens_kappa": 0.74,
+  "judge_covered_human_missed": 1,
+  "judge_missed_human_covered": 4,
+  "disagreements": [
+    "3",
+    "15",
+    "16",
+    "25",
+    "36"
+  ]
+}
