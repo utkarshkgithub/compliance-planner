@@ -135,3 +135,37 @@ def test_request_the_server_would_reject_is_stopped_in_the_client() -> None:
         with pytest.raises(InvalidRequestError):
             client.plan("too short")
     assert planner.seen == []
+
+
+@pytest.mark.parametrize("server_limit", [None, "600", " 45.5 "])
+def test_client_waits_for_the_servers_limit_plus_the_post_processing_margin(monkeypatch: pytest.MonkeyPatch, server_limit) -> None:
+    """An answer the server finishes right at its limit (e.g. from a fallback model) must still arrive, for the
+    default limit and for one changed with REQUEST_TIMEOUT_S, read the same way on both sides."""
+    from compliance_planner import config
+    from compliance_planner_client.client import POST_PROCESSING_MARGIN_S, default_timeout_s
+
+    monkeypatch.setattr(config, "_load_dotenv", lambda: None)
+    if server_limit is None:
+        monkeypatch.delenv("REQUEST_TIMEOUT_S", raising=False)
+    else:
+        monkeypatch.setenv("REQUEST_TIMEOUT_S", server_limit)
+    server_deadline = config.load_settings().request_timeout_s
+    assert default_timeout_s() == server_deadline + POST_PROCESSING_MARGIN_S
+    if server_limit is None:
+        assert (server_deadline, default_timeout_s()) == (300.0, 330.0)
+
+    seen: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, json={"status": "ok"})
+
+    with CompliancePlannerClient("http://t", transport=httpx.MockTransport(handler)) as client:
+        client.health()
+
+    async def run_async() -> None:
+        async with AsyncCompliancePlannerClient("http://t", transport=httpx.MockTransport(handler)) as client:
+            await client.health()
+
+    asyncio.run(run_async())
+    assert seen == [server_deadline + POST_PROCESSING_MARGIN_S] * 2

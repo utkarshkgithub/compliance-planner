@@ -411,7 +411,7 @@ def _hang_planner(chains: dict[str, list[str]], hanging: set[str], clock: _HangC
             if cfg.id in hanging:
                 clock.now += cfg.timeout_s
                 raise LLMTimeout(f"{cfg.id}: timed out after {cfg.timeout_s}s")
-            clock.now += took[step]
+            clock.now += took[step] if step in took else cfg.timeout_s  # no entry: answers right at its time limit
             text = {"decompose": '{"queries": ["algo provider empanelment"]}', "plan": json.dumps(draft),
                     "verify": '{"results": [{"id": 1, "supported": true}]}'}[step]
             return LLMResponse(text, 100, 50, cfg.id, cfg.cost_usd(100, 50), 5)
@@ -459,3 +459,15 @@ def test_a_hang_in_the_draft_step_is_answered_by_the_backup_within_the_deadline(
     assert [s.step for s in result.response.plan] == ["Get ISO 27001 within 3 months"]
     assert [m.model for m in result.response.usage.models if m.step == "plan"] == ["nano"]
     assert clock.now - 1000.0 <= 300
+
+
+def test_the_request_ends_within_a_second_of_its_deadline_even_when_every_call_uses_all_its_time() -> None:
+    """Why the client's 315 s default is enough: each call is given at most the time left (at least 1 s), so a
+    request whose every model answers only at its time limit still ends by 301 s, and still has its draft."""
+    chains = {"decompose": ["small", "small2"], "plan": ["ultra", "nano"], "verify": ["ultra", "nano"]}
+    with _HangClock() as clock:
+        planner, seen = _hang_planner(chains, set(), clock, {})
+        result = asyncio.run(planner.run("An algo provider wants to get empanelled with NSE.", 1.0))
+    assert [s.step for s in result.response.plan] == ["Get ISO 27001 within 3 months"]
+    assert clock.now - 1000.0 <= 301.0
+    assert all(timeout <= 300.0 for _, _, timeout in seen)

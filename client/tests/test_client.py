@@ -417,3 +417,120 @@ def test_typed_request_still_retries_and_maps_errors() -> None:
 
     with pytest.raises(BudgetExceededError):
         asyncio.run(go())
+
+
+# --- timeouts over real HTTP -------------------------------------------------------------------------
+
+
+class _SlowServer:
+    """A local HTTP server that answers /v1/plan after `delay_s`, like the service finishing near its deadline."""
+
+    def __init__(self, delay_s: float) -> None:
+        import http.server
+        import threading
+        import time
+
+        outer = self
+        self.requests = 0
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                outer.requests += 1
+                self.rfile.read(int(self.headers["Content-Length"]))
+                time.sleep(delay_s)
+                body = json.dumps(PLAN_BODY).encode()
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # the client gave up first
+
+            def log_message(self, *_args) -> None:
+                pass
+
+        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+
+@pytest.fixture
+def slow_server():
+    server = _SlowServer(delay_s=0.6)
+    yield server
+    server.close()
+
+
+def test_default_timeout_is_the_server_limit_plus_a_margin(monkeypatch) -> None:
+    from compliance_planner_client.client import default_timeout_s
+
+    monkeypatch.delenv("REQUEST_TIMEOUT_S", raising=False)
+    assert default_timeout_s() == 330.0  # the server's 300 s plus 30 s for its post-processing
+    monkeypatch.setenv("REQUEST_TIMEOUT_S", "")
+    assert default_timeout_s() == 330.0
+    monkeypatch.setenv("REQUEST_TIMEOUT_S", "600")
+    assert default_timeout_s() == 630.0  # follows a raised server limit
+    for bad in ("slow", "0", "-5", "nan", "inf"):
+        monkeypatch.setenv("REQUEST_TIMEOUT_S", bad)
+        with pytest.raises(ValueError, match="REQUEST_TIMEOUT_S"):
+            default_timeout_s()
+
+
+def test_clients_use_the_default_unless_a_timeout_is_given(monkeypatch) -> None:
+    monkeypatch.setenv("REQUEST_TIMEOUT_S", "120")
+    seen: list[float] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req.extensions["timeout"]["read"])
+        return httpx.Response(200, json=PLAN_BODY)
+
+    with CompliancePlannerClient(transport=httpx.MockTransport(handler)) as client:
+        client.plan("A broker offers APIs.")
+        client.plan("A broker offers APIs.", timeout=42.0)  # a per-call timeout wins
+    with CompliancePlannerClient(timeout=7.0, transport=httpx.MockTransport(handler)) as client:
+        client.plan("A broker offers APIs.")  # so does one given to the client
+
+    async def go() -> None:
+        async with AsyncCompliancePlannerClient(transport=httpx.MockTransport(handler)) as client:
+            await client.plan("A broker offers APIs.")
+
+    asyncio.run(go())
+    assert seen == [150.0, 42.0, 7.0, 150.0]
+
+
+def test_an_answer_that_arrives_within_the_timeout_is_received_sync_and_async(slow_server) -> None:
+    with CompliancePlannerClient(slow_server.url, timeout=3.0) as client:
+        assert client.plan("A broker offers APIs.").plan[0].step == "Register the algo"
+
+    async def go() -> PlanResponse:
+        async with AsyncCompliancePlannerClient(slow_server.url, timeout=3.0) as client:
+            return await client.plan(PlanRequest(scenario="A broker offers APIs."))
+
+    assert asyncio.run(go()).plan[0].step == "Register the algo"
+    assert slow_server.requests == 2
+
+
+def test_a_plan_that_outlives_the_timeout_raises_once_and_is_not_resent_sync_and_async(slow_server) -> None:
+    import time
+
+    with CompliancePlannerClient(slow_server.url, timeout=0.2, max_retries=3) as client:
+        started = time.monotonic()
+        with pytest.raises(APITimeoutError, match="timed out after 0.2s"):
+            client.plan("A broker offers APIs.")
+        assert time.monotonic() - started < 0.55  # gave up at its timeout, did not wait for the answer
+    assert slow_server.requests == 1  # the server may still be answering it: resending could pay twice
+
+    async def go() -> None:
+        async with AsyncCompliancePlannerClient(slow_server.url, timeout=0.2, max_retries=3) as client:
+            await client.plan("A broker offers APIs.")
+
+    with pytest.raises(APITimeoutError):
+        asyncio.run(go())
+    assert slow_server.requests == 2

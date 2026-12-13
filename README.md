@@ -259,7 +259,7 @@ async with AsyncCompliancePlannerClient("http://localhost:8000") as client:
     answer = await client.plan(request)            # PlanResponse
 ```
 
-A plain scenario string (`client.plan("…", max_cost_usd=0.05)`) still works and goes through the same checks.
+A plain scenario string (`client.plan("…", max_cost_usd=0.05)`) still works and goes through the same checks. A call waits by default for the server's request limit plus 30 s for the work after the last model call: 330 s, or `REQUEST_TIMEOUT_S` + 30 s when that variable is set where the client runs (`timeout=` on the client or per call overrides it). So an answer the server finishes at its limit, for example from a fallback model, still arrives. A timed-out plan request is not retried, because the server may still be working on it.
 
 Benchmark reports are written to `reports/eval/<timestamp>-<label>/` (`summary.json` plus per-scenario rows with the full answers), and the latest run's per-scenario numbers also to `reports/eval.csv`. The committed `reports/eval.csv` holds the five final runs (`eval-summary … --csv reports/eval.csv`).
 

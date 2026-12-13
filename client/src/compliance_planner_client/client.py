@@ -4,6 +4,8 @@ import asyncio
 import datetime
 import email.utils
 from collections.abc import Awaitable, Callable, Mapping
+import math
+import os
 import random
 import time
 from typing import Self
@@ -27,6 +29,23 @@ from compliance_planner_client.exceptions import (
     UpstreamTimeoutError,
 )
 from compliance_planner_client.models import HealthStatus, PlanRequest, PlanResponse
+
+SERVER_REQUEST_TIMEOUT_S = 300.0  # the server's REQUEST_TIMEOUT_S when it is not set
+POST_PROCESSING_MARGIN_S = 30.0  # the server's work after its last model call, plus sending the answer
+
+
+def default_timeout_s() -> float:
+    """How long a call waits by default: the server's request limit (REQUEST_TIMEOUT_S, read the way the server
+    reads it) plus a margin, so an answer the server finishes at its limit, for example from a fallback model,
+    still arrives."""
+    raw = (os.getenv("REQUEST_TIMEOUT_S") or "").strip()
+    try:
+        server = float(raw) if raw else SERVER_REQUEST_TIMEOUT_S
+    except ValueError as exc:
+        raise ValueError(f"REQUEST_TIMEOUT_S must be a number, got {raw!r}") from exc
+    if not math.isfinite(server) or server <= 0:
+        raise ValueError(f"REQUEST_TIMEOUT_S must be a finite number > 0, got {raw!r}")
+    return server + POST_PROCESSING_MARGIN_S
 
 _BY_TYPE: dict[str, type[CompliancePlannerError]] = {
     "invalid_request": InvalidRequestError,
@@ -152,7 +171,7 @@ class CompliancePlannerClient:
         self,
         base_url: str = "http://localhost:8000",
         *,
-        timeout: float = 300.0,
+        timeout: float | None = None,
         max_retries: int = 2,
         retry_base_delay_s: float = 0.5,
         retry_max_delay_s: float = 30.0,
@@ -162,7 +181,7 @@ class CompliancePlannerClient:
         jitter: Callable[[], float] = random.random,
     ) -> None:
         self._base_url = base_url.strip().rstrip("/")
-        self._timeout = timeout
+        self._timeout = default_timeout_s() if timeout is None else timeout
         self._max_retries = max_retries
         self._base_delay = retry_base_delay_s
         self._max_delay = retry_max_delay_s
@@ -218,7 +237,7 @@ class AsyncCompliancePlannerClient:
         self,
         base_url: str = "http://localhost:8000",
         *,
-        timeout: float = 300.0,
+        timeout: float | None = None,
         max_retries: int = 2,
         retry_base_delay_s: float = 0.5,
         retry_max_delay_s: float = 30.0,
@@ -228,7 +247,7 @@ class AsyncCompliancePlannerClient:
         jitter: Callable[[], float] = random.random,
     ) -> None:
         self._base_url = base_url.strip().rstrip("/")
-        self._timeout = timeout
+        self._timeout = default_timeout_s() if timeout is None else timeout
         self._max_retries = max_retries
         self._base_delay = retry_base_delay_s
         self._max_delay = retry_max_delay_s

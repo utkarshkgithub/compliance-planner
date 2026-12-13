@@ -322,3 +322,19 @@ def test_a_call_that_times_out_is_charged_its_reservation() -> None:
     budget = RequestBudget(cap_usd=1.0)
     resp = _run(gw, budget)
     assert meter.spent_usd > resp.cost_usd
+
+
+def test_a_call_started_just_before_the_deadline_gets_at_most_one_second() -> None:
+    import time
+
+    seen: list[float] = []
+
+    class Recording(FakeClient):
+        async def complete(self, cfg, system, user, max_tokens=2048):
+            seen.append(cfg.timeout_s)
+            return await super().complete(cfg, system, user, max_tokens)
+
+    model = ModelConfig("a", "openai", "http://x/v1", "", "a", 1.0, 1.0, 1000, 10_000_000, timeout_s=300)
+    gw = Gateway({"a": model}, {"plan": ["a"]}, Recording({}), None, RetryPolicy(max_retries=0), sleep=_no_sleep, jitter=lambda: 0.0)
+    _run(gw, RequestBudget(cap_usd=1.0, deadline=time.monotonic() + 0.3))
+    assert seen == [1.0]  # never the model's own 300 s
