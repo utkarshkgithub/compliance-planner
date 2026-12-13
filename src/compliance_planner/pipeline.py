@@ -658,6 +658,7 @@ class Planner:
 
 
 _SOURCE_LABEL_RE = re.compile(r"\bS(\d{1,3})\b")
+_FILENAME_RE = re.compile(r"\b\d{2}_[A-Za-z]+_[\w.-]+?\.(?:pdf|docx)\b")
 
 
 def short_document_name(filename: str) -> str:
@@ -674,7 +675,7 @@ def short_document_name(filename: str) -> str:
 
 
 def name_source_labels(response: PlanResponse, sources: Sequence[Chunk], manifest: Manifest) -> None:
-    """Replace the draft's source labels (S1, S2…) left in free text with the short document name and page.
+    """Replace the draft's source labels (S1, S2…) and raw file names left in free text with short document names.
 
     The labels exist only inside the prompt; a reader of the answer cannot resolve them."""
 
@@ -686,6 +687,7 @@ def name_source_labels(response: PlanResponse, sources: Sequence[Chunk], manifes
         return f"{short_document_name(c.doc)}, p. {c.page}"
 
     def sub(text: str) -> str:
+        text = _FILENAME_RE.sub(lambda m: short_document_name(m.group(0)), text)
         return _SOURCE_LABEL_RE.sub(name, text)
 
     for s in response.plan:

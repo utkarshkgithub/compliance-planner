@@ -360,7 +360,7 @@ def test_source_labels_in_text_are_replaced_with_document_and_page() -> None:
     cit = [Citation(document=CORRIGENDUM, page=2, quote="q")]
     resp = PlanResponse(
         plan=[PlanStep(step="Get empanelled.", why="S2 says so; see also S1 and SEBI rules.", citations=cit)],
-        not_allowed=[NotAllowed(what="Skip ISO (S2).", alternative="Finish within 3 months.", citations=cit)],
+        not_allowed=[NotAllowed(what="Skip ISO (S2).", alternative=f"Finish within 3 months per {CORRIGENDUM}.", citations=cit)],
         open_questions=[OpenQuestion(question="What if S9 applies?", why_unclear="S1 is silent.")],
         usage=Usage(),
     )
@@ -368,5 +368,6 @@ def test_source_labels_in_text_are_replaced_with_document_and_page() -> None:
     corr, crit = "NSE Corrigendum", "NSE Annexure 2 Empanelment Criteria"
     assert resp.plan[0].why == f"{corr}, p. 2 says so; see also {crit}, p. 1 and SEBI rules."
     assert resp.not_allowed[0].what == f"Skip ISO ({corr}, p. 2)."
+    assert resp.not_allowed[0].alternative == f"Finish within 3 months per {corr}."
     assert resp.open_questions[0].question == "What if S9 applies?"  # no such source: left as is
     assert resp.open_questions[0].why_unclear == f"{crit}, p. 1 is silent."
