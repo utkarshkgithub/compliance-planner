@@ -130,8 +130,13 @@ def cmd_eval(args: argparse.Namespace) -> None:
                     f.write(json.dumps(row, ensure_ascii=False) + "\n")
     summary = {k: (v["summary"] if isinstance(v, dict) and "summary" in v else v) for k, v in report.items()}
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
+    if "end_to_end" in report:
+        from compliance_planner import eval_summary
+
+        # Per-scenario rows of the latest run, at the path the assignment guide names.
+        eval_summary.write_csv([(out.name, report["end_to_end"]["rows"])], pathlib.Path("reports/eval.csv"))
     print(json.dumps(summary, indent=2))
-    print(f"report: {out}")
+    print(f"report: {out}" + (" (rows also in reports/eval.csv)" if "end_to_end" in report else ""))
 
 
 def _git_commit() -> str | None:
@@ -152,6 +157,8 @@ def cmd_eval_summary(args: argparse.Namespace) -> None:
     except eval_summary.NotComparable as exc:
         raise SystemExit(f"runs cannot be averaged: {exc}") from exc
     print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else eval_summary.render(report, args.min_missed))
+    if args.csv:
+        eval_summary.write_csv([(pathlib.Path(r).name, eval_summary.load_run(pathlib.Path(r))[1]) for r in args.runs], pathlib.Path(args.csv))
 
 
 def cmd_cache_bench(args: argparse.Namespace) -> None:
@@ -335,6 +342,7 @@ def main() -> None:
     es.add_argument("runs", nargs="+", help="eval report directories (reports/eval/<run>)")
     es.add_argument("--min-missed", type=int, default=2, help="list key points missed in at least this many runs")
     es.add_argument("--json", action="store_true", help="print the full report as JSON")
+    es.add_argument("--csv", default=None, help="also write one row per scenario per run to this CSV file")
     es.set_defaults(func=cmd_eval_summary)
 
     cb = sub.add_parser("cache-bench", help="measure the response cache with real pipeline runs")

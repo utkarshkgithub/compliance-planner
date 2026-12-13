@@ -6,6 +6,7 @@ the write-up is produced by this module from the run folders in reports/eval/.
 """
 
 import collections
+import csv
 import json
 import pathlib
 import statistics
@@ -134,3 +135,37 @@ def render(report: dict, min_missed: int = 1) -> str:
         lines += ["", "Settled points raised as open questions, by scenario: "
                   + ", ".join(f"{k}: {v}" for k, v in report["settled_raised_as_open_by_scenario"].items())]
     return "\n".join(lines)
+
+
+CSV_COLUMNS = [
+    "run", "id", "tags", "accuracy", "key_point_coverage", "key_points_missed", "forbidden_stated",
+    "final_claims", "unsupported_final_claims", "citation_recall", "open_questions",
+    "settled_raised_as_open", "cost_usd", "latency_s", "error",
+]
+
+
+def write_csv(runs: list[tuple[str, list[dict]]], path: pathlib.Path) -> None:
+    """One row per scenario per run: the numbers each run's summary is computed from."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=CSV_COLUMNS)
+        w.writeheader()
+        for run, rows in runs:
+            for r in rows:
+                w.writerow({
+                    "run": run,
+                    "id": r["id"],
+                    "tags": " ".join(r.get("tags") or []),
+                    "accuracy": r.get("accuracy"),
+                    "key_point_coverage": r.get("key_point_coverage"),
+                    "key_points_missed": len(r.get("key_points_missed") or []),
+                    "forbidden_stated": len(r.get("forbidden_stated") or []),
+                    "final_claims": r.get("final_claims"),
+                    "unsupported_final_claims": r.get("unsupported_final_claims"),
+                    "citation_recall": r.get("citation_recall"),
+                    "open_questions": r.get("open_questions"),
+                    "settled_raised_as_open": len(r.get("settled_raised_as_open") or []),
+                    "cost_usd": r.get("cost_usd"),
+                    "latency_s": round(r["latency_ms"] / 1000, 1) if r.get("latency_ms") is not None else None,
+                    "error": r.get("error") or "",
+                })

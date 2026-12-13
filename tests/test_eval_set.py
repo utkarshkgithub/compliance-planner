@@ -186,3 +186,22 @@ def test_prompts_do_not_contain_eval_answers() -> None:
         assert not shared, f"{name} shares answer wording with the eval set: {sorted(shared)[:5]}"
         numbers = set(re.findall(r"\d[\d,.]*\d", text)) & gold_numbers
         assert not numbers, f"{name} contains numbers from the eval answers: {sorted(numbers)}"
+
+
+def test_eval_csv_has_one_row_per_scenario_per_run(tmp_path) -> None:
+    import csv
+
+    from compliance_planner import eval_summary
+
+    rows = [
+        {"id": "s01", "tags": ["plan"], "accuracy": 1.0, "key_point_coverage": 1.0, "key_points_missed": [],
+         "forbidden_stated": [], "final_claims": 10, "unsupported_final_claims": 0, "citation_recall": 1.0,
+         "open_questions": 2, "settled_raised_as_open": [], "cost_usd": 0.02, "latency_ms": 61500},
+        {"id": "s02", "tags": ["plan"], "accuracy": 0.0, "key_point_coverage": 0.0, "key_points_missed": ["a", "b"],
+         "forbidden_stated": ["x"], "error": "LLMTimeout"},
+    ]
+    out = tmp_path / "eval.csv"
+    eval_summary.write_csv([("run-a", rows), ("run-b", rows[:1])], out)
+    got = list(csv.DictReader(out.open()))
+    assert [(r["run"], r["id"]) for r in got] == [("run-a", "s01"), ("run-a", "s02"), ("run-b", "s01")]
+    assert got[0]["latency_s"] == "61.5" and got[1]["key_points_missed"] == "2" and got[1]["error"] == "LLMTimeout"

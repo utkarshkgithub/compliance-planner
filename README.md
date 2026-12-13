@@ -193,7 +193,7 @@ curl -X POST localhost:8000/v1/plan -H "Content-Type: application/json" \
      -d '{"scenario": "A fintech app wants to place orders for users via a broker API using one shared key."}'
 
 docker compose run planner python -m optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5
-docker compose run planner python -m eval.run     # benchmark -> reports/eval/<timestamp>-<label>/
+docker compose run planner python -m eval.run     # benchmark -> reports/eval.csv (+ full rows in reports/eval/<run>/)
 docker compose run planner pytest                 # server tests
 pip install ./client && pytest client/tests       # client tests
 ```
@@ -238,7 +238,7 @@ uv run pytest                                  # server tests
 pip install ./client && pytest client/tests    # client tests
 ```
 
-Benchmark reports are written to `reports/eval/<timestamp>-<label>/` (`summary.json` plus per-scenario rows with the full answers).
+Benchmark reports are written to `reports/eval/<timestamp>-<label>/` (`summary.json` plus per-scenario rows with the full answers), and the latest run's per-scenario numbers also to `reports/eval.csv`. The committed `reports/eval.csv` holds the five final runs (`eval-summary … --csv reports/eval.csv`).
 
 ### Configuration
 
